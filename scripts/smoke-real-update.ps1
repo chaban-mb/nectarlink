@@ -95,7 +95,7 @@ function RunningApp { Get-Process -Name 'nectarlink-desktop' -ErrorAction Silent
 # screen may keep an old DLL, set aside, until the next restart.
 function InstalledFiles {
     @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force |
-        Where-Object { $_.Name -notin 'update.log', 'sparse-package.log' -and $_.Name -notlike '*.dll.*.old' } |
+        Where-Object { $_.Name -notin 'update.log', 'update-result.json', 'sparse-package.log' -and $_.Name -notlike '*.dll.*.old' } |
         ForEach-Object { "$($_.FullName.Substring($dir.Length + 1)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } | Sort-Object)
 }
 function UpdateLeftovers {

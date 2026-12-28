@@ -181,6 +181,7 @@ mod install_kind;
 mod lookup;
 mod paths;
 mod prompt;
+mod result;
 mod schedule;
 mod service;
 
@@ -193,6 +194,8 @@ use paths::*;
 #[cfg(target_os = "linux")]
 pub(crate) use prompt::installed_exe;
 use prompt::*;
+use result::Outcome;
+pub use result::{for_report, last, last_update_json};
 pub use schedule::*;
 pub use service::*;
 

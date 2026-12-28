@@ -18,6 +18,9 @@ SettingsSection {
     prefetch: page.buildRest
     onToggled: page.toggleSection("updates")
 
+    // `{ version, at, why }`, null before the first update.
+    readonly property var lastUpdate: Updater.lastUpdate.length > 0 ? JSON.parse(Updater.lastUpdate) : null
+
     Card {
         width: parent.width
         Column {
@@ -59,6 +62,22 @@ SettingsSection {
                         onClicked: Updater.updateVersion.length > 0
                                    ? Updater.installUpdate() : Updater.checkForUpdates()
                     }
+                }
+            }
+            Divider { width: parent.width; visible: lastUpdateRow.visible }
+            ListRow {
+                id: lastUpdateRow
+                width: parent.width
+                visible: Updater.canUpdate && Boolean(lastUpdate)
+                iconPath: StrokeIcons.history
+                title: qsTranslate("SettingsPage", "Last update")
+                description: {
+                    if (!lastUpdate)
+                        return ""
+                    const when = new Date(lastUpdate.at * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                    return lastUpdate.why.length > 0
+                        ? qsTranslate("SettingsPage", "%1 didn't install on %2. %3").arg(lastUpdate.version).arg(when).arg(lastUpdate.why)
+                        : qsTranslate("SettingsPage", "%1, installed on %2").arg(lastUpdate.version).arg(when)
                 }
             }
             Divider { width: parent.width }

@@ -156,7 +156,13 @@ pub fn note_running_version(data_dir: &Path) -> Option<String> {
         tracing::warn!(error = %e, "can't note the running version");
     }
     attempt::settle(data_dir, current);
-    previous.filter(|p| is_newer(current, p))
+    let previous = previous.filter(|p| is_newer(current, p));
+    if previous.is_some() {
+        result::count(Outcome::Worked);
+    } else if let Some(failed) = attempt::newly_failed(data_dir, result::last().as_ref()) {
+        result::count(failed);
+    }
+    previous
 }
 
 /// A version's release line, its major and minor numbers: `0.1.6-nightly.14`
@@ -194,6 +200,7 @@ pub(super) enum Stopped {
 }
 
 /// From the last line of `update.log`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn why_stopped(log: &str) -> Option<Stopped> {
     let last = log.lines().rfind(|line| !line.trim().is_empty())?;
     match last.trim().strip_prefix("setup stopped: ")? {
@@ -210,10 +217,15 @@ pub fn announce_update_failed(shown: bool) {
     if !attempt::should_tell(&core_host::host().data_dir) {
         return;
     }
-    after_start(shown, tr!("Updater", "The update didn't install"), stopped_text(why_stopped(&update_log())));
+    after_start(
+        shown,
+        tr!("Updater", "The update didn't install"),
+        stopped_text(result::last().and_then(|last| last.outcome.stopped())),
+    );
 }
 
 /// What `update.log` says, empty without one.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn update_log() -> String {
     let log = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("update.log")));
     let log = log.and_then(|path| std::fs::read(path).ok()).unwrap_or_default();

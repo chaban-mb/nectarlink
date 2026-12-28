@@ -40,6 +40,7 @@ fn installer_stopped(before: &str) -> Option<Stopped> {
 pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<(), String> {
     let failed = |e: String| {
         tracing::warn!(error = e, "update failed");
+        result::count(Outcome::NotStarted);
         tr!("Updater", "The update couldn't be started. Try again.")
     };
     let exe = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
@@ -60,6 +61,11 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
                 relauncher.cancel();
             }
             tracing::warn!(?why, "the installer stopped before it closed this copy");
+            result::count(match why {
+                Some(Stopped::NoSpace) => Outcome::NoSpace,
+                Some(Stopped::InUse) => Outcome::InUse,
+                None => Outcome::Other,
+            });
             crate::bridge::updater::installer_stopped(stopped_text(why));
         });
     } else if let Some(relauncher) = relauncher {
@@ -70,12 +76,17 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
             // Still going after all that time: it may yet install.
             Some(0) | None => Ok(()),
             Some(code) => {
-                let reason = ServiceExit::from_code(code).map_or("it stopped", ServiceExit::reason);
-                Err(failed(format!("the elevated update didn't install (exit code {code}): {reason}")))
+                let exit = ServiceExit::from_code(code);
+                let reason = exit.map_or("it stopped", ServiceExit::reason);
+                tracing::warn!(code, reason, "the elevated update didn't install");
+                result::count(exit.map_or(Outcome::Other, Outcome::from));
+                Err(tr!("Updater", "The update couldn't be started. Try again."))
             }
         },
         Err(crate::platform::elevated::Error::Declined) => {
-            Err(failed("the administrator prompt was declined".into()))
+            // The user's own choice: not a failure to count.
+            tracing::info!("the administrator prompt was declined");
+            Err(tr!("Updater", "The update couldn't be started. Try again."))
         }
         Err(crate::platform::elevated::Error::Other(e)) => Err(failed(e)),
     }
@@ -176,6 +187,7 @@ pub(super) fn install_with_prompt(update: &Update, staged: &Path) -> Result<(), 
 
     let failed = |e: String| {
         tracing::warn!(error = e, "update failed");
+        result::count(Outcome::Other);
         tr!("Updater", "The update couldn't be started. Try again.")
     };
     let expected = update.sha256.clone();

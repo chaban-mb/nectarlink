@@ -259,7 +259,7 @@ $oldAppVersion = (Get-Item $exe).VersionInfo.ProductVersion
 $oldAppHash = (Get-FileHash $exe).Hash
 # Every file but the log setup writes to, with its hash.
 function InstalledFiles {
-    @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Where-Object Name -notin 'update.log', 'sparse-package.log' |
+    @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Where-Object Name -notin 'update.log', 'update-result.json', 'sparse-package.log' |
         ForEach-Object { "$($_.FullName.Substring($dir.Length + 1)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } | Sort-Object)
 }
 function UpdateLeftovers {
@@ -282,6 +282,9 @@ Check "every file of the old version is as it was$(if ($changed) { ": $($changed
 $left = UpdateLeftovers
 Check "nothing of the update is left$(if ($left) { " ($($left -join ', '))" })" ($left.Count -eq 0)
 Check 'the log says why' ((Get-Content (Join-Path $dir 'update.log') -Tail 1) -eq 'setup stopped: some files were in use')
+function LastResult { Get-Content (Join-Path $dir 'update-result.json') -Raw | ConvertFrom-Json }
+$result = LastResult
+Check 'so does the result the app shows' ($result.from -eq $oldVersion -and $result.to -eq $newVersion -and $result.outcome -eq 'in_use')
 
 Write-Host "Updating to $newVersion"
 $update = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru
@@ -292,6 +295,7 @@ $scheduler.Connect()
 $task = try { $scheduler.GetFolder('\').GetTask('Nectarlink Update') } catch { $null }
 Check "the update task is there after the update" ($null -ne $task -and $task.Definition.Actions.Item(1).Path.Trim('"') -eq $exe)
 Check 'the log says it finished' ((Get-Content (Join-Path $dir 'update.log') -Tail 1) -eq 'setup finished')
+Check 'so does the result' ((LastResult).outcome -eq 'worked')
 # The camera service may keep a DLL set aside until the next restart.
 $left = @(UpdateLeftovers | Where-Object { $_ -notlike '*.dll.*.old' })
 Check "nothing of the update is left$(if ($left) { " ($($left -join ', '))" })" ($left.Count -eq 0)

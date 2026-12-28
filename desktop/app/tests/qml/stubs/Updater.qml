@@ -15,6 +15,7 @@ QtObject {
     property double updateProgress: 0
     property string updateStatus: ""
     property string updateVersion: ""
+    property string lastUpdate: ""
     // How many times each was asked for.
     property int checkForUpdatesCalls: 0
     property int installUpdateCalls: 0

@@ -295,6 +295,18 @@ pub(super) enum ServiceExit {
     Start = 6,
 }
 
+impl From<ServiceExit> for Outcome {
+    fn from(exit: ServiceExit) -> Outcome {
+        match exit {
+            ServiceExit::Check => Outcome::Check,
+            ServiceExit::Refused => Outcome::Refused,
+            ServiceExit::NoFolder => Outcome::NoFolder,
+            ServiceExit::Download => Outcome::Download,
+            ServiceExit::Start => Outcome::NotStarted,
+        }
+    }
+}
+
 impl ServiceExit {
     const ALL: [ServiceExit; 5] = [
         ServiceExit::Check,
@@ -330,6 +342,10 @@ impl ServiceExit {
 /// [`service_dir`] checked there; with `open_after`, the installer opens the
 /// new version (`/RUN`).
 fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
+    let stopped = |version: &str, exit: ServiceExit| {
+        result::note(version, exit.into());
+        exit.code()
+    };
     let update = match latest() {
         Ok(Some(update)) => update,
         Ok(None) => {
@@ -338,18 +354,18 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
         }
         Err(e) => {
             log(&format!("couldn't check: {e}"));
-            return ServiceExit::Check.code();
+            return stopped("", ServiceExit::Check);
         }
     };
     if let Err(why) = service_accepts(&update, channel(), env!("CARGO_PKG_VERSION")) {
         log(&format!("{} not installed: {why}", update.version));
-        return ServiceExit::Refused.code();
+        return stopped(&update.version, ServiceExit::Refused);
     }
     let dir = match service_dir() {
         Ok(dir) => dir,
         Err(e) => {
             log(&format!("no folder for the download: {e}"));
-            return ServiceExit::NoFolder.code();
+            return stopped(&update.version, ServiceExit::NoFolder);
         }
     };
     let verified = match download_verified(&update, &dir) {
@@ -357,10 +373,12 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
             log(&format!("{} not installed: {e}", update.version));
-            return ServiceExit::Download.code();
+            return stopped(&update.version, ServiceExit::Download);
         }
     };
     let path = &verified.path;
+    // Before setup runs, which goes on with it from here.
+    result::note(&update.version, Outcome::Installing);
     // Not waited for: the installer replaces this program, which must not be running.
     #[cfg(windows)]
     let spawned = {
@@ -418,7 +436,7 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
         }
         Err(e) => {
             log(&format!("couldn't start the installer: {e}"));
-            ServiceExit::Start.code()
+            stopped(&update.version, ServiceExit::Start)
         }
     };
     // Held until the installer has started (see `Verified`).

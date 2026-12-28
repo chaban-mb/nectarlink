@@ -120,6 +120,8 @@ Var HeardAsk
 Var Busy
 ; setup.busy, open so no second setup starts (0: not taken).
 Var SetupLock
+; The version that was installed before, if any.
+Var FromVersion
 
 !macro Progress line
   ${If} $Progress != ""
@@ -814,10 +816,22 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; How this went, for Settings, problem reports and the daily count
+; (desktop/app/src/updater/result.rs, which has the names).
+!macro UpdateResult OUTCOME
+  ${If} $DirChecked == 1
+    FileOpen $9 "$INSTDIR\update-result.json" w
+    FileWrite $9 '{"from":"$FromVersion","to":"${DISPLAY_VERSION}","outcome":"${OUTCOME}"}'
+    FileClose $9
+  ${EndIf}
+!macroend
+
 ; Setup stops here, with the old version as it was: says why, and opens it
 ; again when it was asked to open the new one.
-!macro StopSetup REASON LOG
+!macro StopSetup REASON LOG OUTCOME
   !insertmacro Progress "error ${REASON}"
+  ; Before the log: whoever waits for its last line reads this next.
+  !insertmacro UpdateResult "${OUTCOME}"
   !insertmacro UpdateLog "setup stopped: ${LOG}"
   ${GetParameters} $R0
   ClearErrors
@@ -1017,6 +1031,7 @@ Section "Install"
     StrCpy $AppDir "$PLUGINSDIR\app"
   ${Else}
     ReadRegStr $PreviousDir HKLM "Software\${APP}" "InstallDir"
+    ReadRegStr $FromVersion HKLM "${UNINSTALL_KEY}" "DisplayVersion"
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
     ${If} $PreviousDir != ""
     ${AndIf} $R0 != 1
@@ -1029,7 +1044,7 @@ Section "Install"
     ; Before anything is closed, changed or deleted.
     Call CheckSpace
     ${If} ${Errors}
-      !insertmacro StopSetup "${SPACE_ERROR}" "not enough free space"
+      !insertmacro StopSetup "${SPACE_ERROR}" "not enough free space" "no_space"
     ${EndIf}
     ; The default folder is admin-only. Elsewhere: the setup window's check
     ; (/ADMINONLY), or, for an update, what the last install found, but below
@@ -1104,7 +1119,7 @@ Section "Install"
         Call SwapIn
         ${If} $R6 != 0
           Call SwapBack
-          !insertmacro StopSetup "${FILES_ERROR}" "some files were in use"
+          !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
         ${EndIf}
         ${DoWhile} $R8 > 0
           Pop $0
@@ -1145,7 +1160,7 @@ Section "Install"
   ${If} $R6 == 1
   ${OrIfNot} ${FileExists} "$INSTDIR\new\${EXE}"
     RMDir /r "$INSTDIR\new"
-    !insertmacro StopSetup "${UNPACK_ERROR}" "couldn't unpack the files"
+    !insertmacro StopSetup "${UNPACK_ERROR}" "couldn't unpack the files" "unpack"
   ${EndIf}
   ; Unpacking takes a while: somebody may have opened the app again meanwhile.
   !insertmacro QuitRunningApp "Update"
@@ -1161,7 +1176,7 @@ Section "Install"
       RMDir /r "$INSTDIR\new"
     ${EndIf}
     ; Where even that failed, finish-update.cmd goes on with it.
-    !insertmacro StopSetup "${FILES_ERROR}" "some files were in use"
+    !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
   ${EndIf}
   ${DoWhile} $R8 > 0
     Pop $0
@@ -1366,6 +1381,7 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
 
   !insertmacro Progress "done"
+  !insertmacro UpdateResult "worked"
   !insertmacro UpdateLog "setup finished"
 
   ; /RUN (the app's own updater): open the new version when done.
@@ -1459,6 +1475,7 @@ Section "Uninstall"
     RMDir /r "$INSTDIR\Assets"
     Delete "$INSTDIR\sparse-package.log"
     Delete "$INSTDIR\update.log"
+    Delete "$INSTDIR\update-result.json"
     Delete "$INSTDIR\uninstall.exe"
   ${EndIf}
 

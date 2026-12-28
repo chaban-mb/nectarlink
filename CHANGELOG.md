@@ -4,6 +4,18 @@ All notable changes to NectarLink. Versions follow
 [semantic versioning](https://semver.org); before 1.0, a minor version may
 change things that need a step from you, and its notes say so.
 
+## 0.1.9 (unreleased)
+
+### New
+
+- **See how the last update went** in **Settings › Updates** on the PC: the version and the day, or why it
+  didn't install. A problem report says it too.
+
+### Changed
+
+- The daily count also says whether an update of the PC app worked, or which of a few fixed reasons stopped
+  it, and nothing else about it.
+
 ## 0.1.8 (unreleased)
 
 ### New

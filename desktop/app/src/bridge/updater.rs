@@ -51,6 +51,9 @@ pub mod qobject {
         #[qproperty(QString, update_status)]
         /// When the update feed last answered, Unix seconds (0: not yet).
         #[qproperty(f64, update_checked_at)]
+        /// How the last update went, as JSON: `{ version, at, why }`, `why`
+        /// empty when it worked ("" when there was none).
+        #[qproperty(QString, last_update)]
         type Updater = super::UpdaterRust;
 
         /// Checks for an update now and says what it found.
@@ -94,6 +97,7 @@ pub struct UpdaterRust {
     update_progress: f64,
     update_status: QString,
     update_checked_at: f64,
+    last_update: QString,
 }
 
 /// The Updater's thread handle while QML has one.
@@ -263,6 +267,7 @@ impl qobject::Updater {
         self.as_mut().set_update_checked_at(crate::updater::last_checked() as f64);
         let off = crate::updater::off_for_another_account();
         self.as_mut().set_off_for_another_account(off);
+        self.as_mut().set_last_update(QString::from(&crate::updater::last_update_json()));
     }
 
     pub fn check_for_updates(mut self: Pin<&mut Self>) {
