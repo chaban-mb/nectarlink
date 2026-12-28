@@ -39,7 +39,8 @@
 ; Defines passed in: VERSION (numbers only, e.g. 0.0.1), BUILD (the file
 ; version's fourth number: a nightly's number, 999 for a release), DISPLAY_VERSION
 ; (e.g. 0.0.1-beta.2), ARCH (x64 or arm64), STAGE (the folder with the app
-; and its Qt files), UNPACKED_MB (how much that is), ICON, OUTFILE.
+; and its Qt files), UNPACKED_MB (how much that is), UPDATER and
+; UPDATER_NAME (the updater and its name in the install folder), ICON, OUTFILE.
 
 Unicode true
 ManifestDPIAware true
@@ -122,8 +123,6 @@ Var Renew
 Var DirChecked
 ; 1 when a running copy was asked to quit (SignalCopies).
 Var HeardAsk
-; update.busy, open while files are swapped (finish-update.cmd).
-Var Busy
 ; setup.busy, open so no second setup starts (0: not taken).
 Var SetupLock
 ; The version that was installed before, if any.
@@ -172,6 +171,8 @@ Var Unpacked
 !define SPARE_MB 50
 ; With $R2 to $R4 as CheckSpace leaves them.
 !define SPACE_ERROR "NectarLink needs $R2 MB of free space on drive $R3, which has $R4 MB. Free up some space and try again."
+; desktop/update/src/tasks.rs has these too.
+!define UPDATE_TASK "Nectarlink Update"
 !define FINISH_TASK "Nectarlink Finish Update"
 !define UNINSTALL_FOLDER_ERROR "Couldn't uninstall NectarLink. Check the installation folder and its permissions."
 
@@ -594,138 +595,6 @@ Function RenewInstallDir
   ${EndIf}
 FunctionEnd
 
-; Renames $R1 to $R2, waiting up to 20 s in all ($R9 counts the tries) for
-; whatever has it open, such as a virus scanner. Sets the error flag when it
-; can't. A DLL a program has loaded can be renamed, but not a file that's held
-; open, nor a folder with one in it.
-Function RenameWaiting
-  ${Do}
-    ClearErrors
-    Rename "$R1" "$R2"
-    ${IfNot} ${Errors}
-      Return
-    ${EndIf}
-    IntOp $R9 $R9 + 1
-    ${If} $R9 >= 40
-      SetErrors
-      Return
-    ${EndIf}
-    Sleep 500
-  ${Loop}
-FunctionEnd
-
-; Puts $R4 from $INSTDIR\new in its place, and what was there under
-; "$R4.$R7.old". The name goes on the stack, for SwapBack. $R6: 1 when it
-; can't.
-Function SwapOne
-  Push $R4
-  IntOp $R8 $R8 + 1
-  ${If} ${FileExists} "$INSTDIR\$R4"
-    StrCpy $R1 "$INSTDIR\$R4"
-    StrCpy $R2 "$INSTDIR\$R4.$R7.old"
-    Call RenameWaiting
-    ${If} ${Errors}
-      StrCpy $R6 1
-      Return
-    ${EndIf}
-  ${EndIf}
-  StrCpy $R1 "$INSTDIR\new\$R4"
-  StrCpy $R2 "$INSTDIR\$R4"
-  Call RenameWaiting
-  ${If} ${Errors}
-    StrCpy $R6 1
-  ${EndIf}
-FunctionEnd
-
-; Something this version no longer ships goes too: Qt loads every plugin it
-; finds.
-!macro SwapOut NAME
-  ${If} $R6 == 0
-  ${AndIf} ${FileExists} "$INSTDIR\${NAME}"
-  ${AndIfNot} ${FileExists} "$INSTDIR\new\${NAME}"
-    StrCpy $R1 "$INSTDIR\${NAME}"
-    StrCpy $R2 "$INSTDIR\${NAME}.$R7.old"
-    Call RenameWaiting
-    ${If} ${Errors}
-      StrCpy $R6 1
-    ${Else}
-      Push "${NAME}"
-      IntOp $R8 $R8 + 1
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-; A suffix ($R7) no file set aside has yet.
-Function FindSuffix
-  StrCpy $R7 1
-  ${DoWhile} ${FileExists} "$INSTDIR\*.$R7.old"
-    IntOp $R7 $R7 + 1
-  ${Loop}
-FunctionEnd
-
-; Puts everything in $INSTDIR\new in its place, by renaming: no file is ever
-; half written, and until the last one nothing is deleted. The app goes last:
-; it knows its version, so while the old one is there the update is offered
-; again. $R6: 0 when all of it went, else SwapBack undoes it.
-Function SwapIn
-  StrCpy $R6 0
-  StrCpy $R8 0
-  StrCpy $R9 0
-  !insertmacro SwapOut "tls"
-  !insertmacro SwapOut "networkinformation"
-  !insertmacro SwapOut "Qt6Svg.dll"
-  ${DoWhile} $R6 == 0
-    StrCpy $R4 ""
-    ; From the start each time: the folder changes on the way.
-    FindFirst $R3 $R5 "$INSTDIR\new\*.*"
-    ${DoWhile} $R5 != ""
-      ${If} $R5 != "."
-      ${AndIf} $R5 != ".."
-      ${AndIf} $R5 != "${EXE}"
-        StrCpy $R4 $R5
-        ${Break}
-      ${EndIf}
-      FindNext $R3 $R5
-    ${Loop}
-    FindClose $R3
-    ${If} $R4 == ""
-      ${IfNot} ${FileExists} "$INSTDIR\new\${EXE}"
-        ${Break}
-      ${EndIf}
-      StrCpy $R4 "${EXE}"
-    ${EndIf}
-    Call SwapOne
-  ${Loop}
-FunctionEnd
-
-; Undoes SwapIn. $R6: 0 when every old file is back in its place.
-Function SwapBack
-  StrCpy $R6 0
-  StrCpy $R9 0
-  ${DoWhile} $R8 > 0
-    Pop $R4
-    IntOp $R8 $R8 - 1
-    ; In its place already? Then "new" doesn't have it any more.
-    ${If} ${FileExists} "$INSTDIR\$R4"
-    ${AndIfNot} ${FileExists} "$INSTDIR\new\$R4"
-      StrCpy $R1 "$INSTDIR\$R4"
-      StrCpy $R2 "$INSTDIR\new\$R4"
-      Call RenameWaiting
-      ${If} ${Errors}
-        StrCpy $R6 1
-      ${EndIf}
-    ${EndIf}
-    ${If} ${FileExists} "$INSTDIR\$R4.$R7.old"
-      StrCpy $R1 "$INSTDIR\$R4.$R7.old"
-      StrCpy $R2 "$INSTDIR\$R4"
-      Call RenameWaiting
-      ${If} ${Errors}
-        StrCpy $R6 1
-      ${EndIf}
-    ${EndIf}
-  ${Loop}
-FunctionEnd
-
 ; Deletes what earlier updates set aside. What's still in use stays, until the
 ; next restart when WHEN says so.
 !macro DeleteSetAside WHEN
@@ -750,69 +619,6 @@ Function FlushDrive
     System::Call 'kernel32::FlushFileBuffers(p r1)'
     System::Call 'kernel32::CloseHandle(p r1)'
   ${EndIf}
-FunctionEnd
-
-; Should setup be ended while it swaps files (a shutdown, a power cut), the
-; app may not start any more, so it can't ask for the update again, and the
-; update task runs the app. finish-update.cmd needs neither: a task runs it
-; as SYSTEM at the next start or sign-in (starting a PC that was shut down
-; with fast startup isn't a start). Only where nobody else can change the
-; folder; elsewhere running setup again finishes it.
-Function KeepWayBack
-  WriteRegDWORD HKLM "Software\${APP}" "Updating" 1
-  FileOpen $Busy "$INSTDIR\update.busy" w
-  ${If} $AdminOnly != 1
-    Return
-  ${EndIf}
-  File "/oname=$INSTDIR\finish-update.cmd" "finish-update.cmd"
-  InitPluginsDir
-  ${WordReplace} "$INSTDIR" "&" "&amp;" "+" $1
-  FileOpen $0 "$PLUGINSDIR\finish-task.xml" w
-  FileWriteUTF16LE /BOM $0 '<?xml version="1.0" encoding="UTF-16"?>$\r$\n'
-  FileWriteUTF16LE $0 '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">$\r$\n'
-  FileWriteUTF16LE $0 '  <RegistrationInfo>$\r$\n'
-  FileWriteUTF16LE $0 '    <Description>Finishes an update of NectarLink that was cut off.</Description>$\r$\n'
-  FileWriteUTF16LE $0 '    <SecurityDescriptor>D:(A;;FA;;;SY)(A;;FA;;;BA)</SecurityDescriptor>$\r$\n'
-  FileWriteUTF16LE $0 '  </RegistrationInfo>$\r$\n'
-  FileWriteUTF16LE $0 '  <Triggers><BootTrigger/><LogonTrigger/></Triggers>$\r$\n'
-  FileWriteUTF16LE $0 '  <Principals>$\r$\n'
-  FileWriteUTF16LE $0 '    <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>$\r$\n'
-  FileWriteUTF16LE $0 '  </Principals>$\r$\n'
-  FileWriteUTF16LE $0 '  <Settings>$\r$\n'
-  FileWriteUTF16LE $0 '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>$\r$\n'
-  FileWriteUTF16LE $0 '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>$\r$\n'
-  FileWriteUTF16LE $0 '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>$\r$\n'
-  FileWriteUTF16LE $0 '    <Enabled>true</Enabled>$\r$\n'
-  FileWriteUTF16LE $0 '    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>$\r$\n'
-  FileWriteUTF16LE $0 '  </Settings>$\r$\n'
-  FileWriteUTF16LE $0 '  <Actions Context="Author">$\r$\n'
-  FileWriteUTF16LE $0 '    <Exec><Command>"$SYSDIR\cmd.exe"</Command><Arguments>/d /s /c ""$1\finish-update.cmd" $R7 ${DISPLAY_VERSION}"</Arguments></Exec>$\r$\n'
-  FileWriteUTF16LE $0 '  </Actions>$\r$\n'
-  FileWriteUTF16LE $0 '</Task>$\r$\n'
-  FileClose $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Create /TN "${FINISH_TASK}" /XML "$PLUGINSDIR\finish-task.xml" /F'
-  Pop $0
-FunctionEnd
-
-; Has Windows write the registry to the disk now: after a power cut the note
-; and the task that KeepWayBack made could be missing, with files swapped.
-Function FlushRegistry
-  ; KEY_READ | KEY_WOW64_64KEY.
-  System::Call 'advapi32::RegOpenKeyExW(p 0x80000002, w "Software\${APP}", i 0, i 0x20119, *p .r1) i .r0'
-  ${If} $0 == 0
-    System::Call 'advapi32::RegFlushKey(p r1)'
-    System::Call 'advapi32::RegCloseKey(p r1)'
-  ${EndIf}
-FunctionEnd
-
-; Every file is in its place, old or new.
-Function DropWayBack
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${FINISH_TASK}" /F'
-  Pop $0
-  Delete "$INSTDIR\finish-update.cmd"
-  DeleteRegValue HKLM "Software\${APP}" "Updating"
-  FileClose $Busy
-  Delete "$INSTDIR\update.busy"
 FunctionEnd
 
 ; Adds LINE to update.log. What waits to open the app again after an update
@@ -851,6 +657,17 @@ Function FindUnpacked
   ${EndIf}
   ClearErrors
 FunctionEnd
+
+; Runs the updater that comes with this setup, for the steps that need more
+; than NSIS (desktop/update/src/installed.rs). $0: its exit code, "error" when
+; it didn't start. Its copy for this is where nobody else can change it, also
+; where the install folder's parents aren't.
+!macro RunUpdater ARGUMENTS
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\updater.exe" "${UPDATER}"
+  nsExec::Exec '"$PLUGINSDIR\updater.exe" ${ARGUMENTS}'
+  Pop $0
+!macroend
 
 ; Setup stops here, with the old version as it was: says why, and opens it
 ; again when it was asked to open the new one.
@@ -997,6 +814,14 @@ FunctionEnd
       !else
       ${If} $0 == 0
         !insertmacro MoveAsideCameraFiles
+        ; The updater waits for this setup: it can't be deleted, but moved out.
+        FindFirst $R3 $R4 "$INSTDIR\updater\*.exe"
+        ${DoWhile} $R4 != ""
+          Rename "$INSTDIR\updater\$R4" "$INSTDIR\$R4"
+          !insertmacro MoveAsideInUse "$R4"
+          FindNext $R3 $R4
+        ${Loop}
+        FindClose $R3
         FindFirst $R3 $R4 "$INSTDIR\*.*"
         ${DoWhile} $R4 != ""
           ${If} $R4 != "."
@@ -1183,29 +1008,18 @@ Section "Install"
     ; first, so this one starts from a whole version, and has it to go back to.
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
     ${If} $R0 == 1
-      ; Held, so the task that finishes it leaves this to setup.
-      FileOpen $Busy "$INSTDIR\update.busy" w
-      ${If} ${FileExists} "$INSTDIR\new\*.*"
-        Call FindSuffix
-        Call SwapIn
-        ${If} $R6 != 0
-          Call SwapBack
-          !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
-        ${EndIf}
-        ${DoWhile} $R8 > 0
-          Pop $0
-          IntOp $R8 $R8 - 1
-        ${Loop}
+      !insertmacro RunUpdater '--finish --dir "$INSTDIR"'
+      ${If} $0 != 0
+        !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
       ${EndIf}
-      ; That one is whole. Its task may not go on while "new" is filled again:
-      ; it would put files in place that are only half there.
-      Call DropWayBack
       StrCpy $Unpacked 0
     ${EndIf}
     ${If} $Unpacked != 1
       RMDir /r "$INSTDIR\new"
     ${EndIf}
     !insertmacro DeleteSetAside ""
+    ; From 0.1.8, cut off there.
+    Delete "$INSTDIR\finish-update.cmd"
     StrCpy $AppDir "$INSTDIR\new"
   ${EndIf}
 
@@ -1249,27 +1063,26 @@ Section "Install"
   ${EndIf}
   ; Unpacking takes a while: somebody may have opened the app again meanwhile.
   !insertmacro QuitRunningApp "Update"
-  Call FlushDrive
-  Call FindSuffix
-  Call KeepWayBack
-  Call FlushRegistry
-  Call SwapIn
-  ${If} $R6 != 0
-    Call SwapBack
-    ${If} $R6 == 0
-      Call DropWayBack
+  ; Beside the one that's in use, which may be running this setup.
+  CreateDirectory "$INSTDIR\updater"
+  ${IfNot} ${FileExists} "$INSTDIR\updater\${UPDATER_NAME}"
+    ClearErrors
+    File "/oname=$INSTDIR\updater\${UPDATER_NAME}" "${UPDATER}"
+    ${If} ${Errors}
+      Delete "$INSTDIR\updater\${UPDATER_NAME}"
+      RMDir /r "$INSTDIR\new"
+      !insertmacro StopSetup "${UNPACK_ERROR}" "couldn't unpack the updater" "unpack"
+    ${EndIf}
+  ${EndIf}
+  ; Puts "new" in place by renaming. Cut off, it goes on at the next start.
+  !insertmacro RunUpdater '--swap --dir "$INSTDIR" --to ${DISPLAY_VERSION} --admin-only $AdminOnly'
+  ${If} $0 != 0
+    ${If} $0 != 4
       RMDir /r "$INSTDIR\new"
     ${EndIf}
-    ; Where even that failed, finish-update.cmd goes on with it.
+    ; 4: not even the old ones could all be put back. It goes on with that later.
     !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
   ${EndIf}
-  ${DoWhile} $R8 > 0
-    Pop $0
-    IntOp $R8 $R8 - 1
-  ${Loop}
-  Call FlushDrive
-  RMDir "$INSTDIR\new"
-  Call DropWayBack
   ; Everything in the folder gets its owner below, and nobody else can open
   ; this one.
   ${If} $SetupLock > 0
@@ -1298,12 +1111,6 @@ Section "Install"
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="${FIREWALL_RULE}" dir=in'
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${FIREWALL_RULE}" dir=in action=allow program="$INSTDIR\${EXE}" enable=yes profile=private,domain description="Lets paired phones connect to NectarLink."'
 
-  ; Updates without an administrator prompt: a task that runs this app as
-  ; SYSTEM to install a newer release (desktop/app/src/updater.rs). Only
-  ; SYSTEM and administrators may change it; signed-in users may read and
-  ; start it. Registered with schtasks from a task definition rather than
-  ; PowerShell, which security software can hold up without a word, leaving
-  ; setup stuck at this step.
   !insertmacro Progress "step updates"
   ; Shared folder for update downloads and channel choice: any signed-in user
   ; on this PC may update them, and the update task checks the download's
@@ -1327,45 +1134,12 @@ Section "Install"
   nsExec::Exec '"$SYSDIR\icacls.exe" "$APPDATA\${APP}\updates" /L /reset'
   nsExec::Exec '"$SYSDIR\icacls.exe" "$APPDATA\${APP}\updates" /L /inheritance:r /grant *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(RX,WD,AD) *S-1-5-32-545:(OI)(CI)(IO)M'
   Call KeepUpdatesFolder
-  ${If} $AdminOnly != 1
-    ; Updates ask for permission in this folder (see the top of this file).
-    nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Nectarlink Update" /F'
-    Goto updates_done
-  ${EndIf}
-  InitPluginsDir
-  ${WordReplace} "$INSTDIR" "&" "&amp;" "+" $1
-  FileOpen $0 "$PLUGINSDIR\update-task.xml" w
-  FileWriteUTF16LE /BOM $0 '<?xml version="1.0" encoding="UTF-16"?>$\r$\n'
-  FileWriteUTF16LE $0 '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">$\r$\n'
-  FileWriteUTF16LE $0 '  <RegistrationInfo>$\r$\n'
-  FileWriteUTF16LE $0 '    <Description>Installs new versions of NectarLink from its GitHub releases.</Description>$\r$\n'
-  FileWriteUTF16LE $0 '    <SecurityDescriptor>D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)</SecurityDescriptor>$\r$\n'
-  FileWriteUTF16LE $0 '  </RegistrationInfo>$\r$\n'
-  FileWriteUTF16LE $0 '  <Principals>$\r$\n'
-  FileWriteUTF16LE $0 '    <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>$\r$\n'
-  FileWriteUTF16LE $0 '  </Principals>$\r$\n'
-  FileWriteUTF16LE $0 '  <Settings>$\r$\n'
-  FileWriteUTF16LE $0 '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>$\r$\n'
-  FileWriteUTF16LE $0 '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>$\r$\n'
-  FileWriteUTF16LE $0 '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>$\r$\n'
-  FileWriteUTF16LE $0 '    <AllowStartOnDemand>true</AllowStartOnDemand>$\r$\n'
-  FileWriteUTF16LE $0 '    <Enabled>true</Enabled>$\r$\n'
-  FileWriteUTF16LE $0 '    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>$\r$\n'
-  FileWriteUTF16LE $0 '  </Settings>$\r$\n'
-  FileWriteUTF16LE $0 '  <Actions Context="Author">$\r$\n'
-  FileWriteUTF16LE $0 '    <Exec><Command>"$1\${EXE}"</Command><Arguments>--update-service</Arguments></Exec>$\r$\n'
-  FileWriteUTF16LE $0 '  </Actions>$\r$\n'
-  FileWriteUTF16LE $0 '</Task>$\r$\n'
-  FileClose $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Create /TN "Nectarlink Update" /XML "$PLUGINSDIR\update-task.xml" /F'
-  ; Where each account keeps its "off" for updates that install by
-  ; themselves: HKLM\Software\${APP}\UpdateOff, to which every account may
-  ; add a key of its own that only it and administrators can delete
-  ; (desktop/app/src/win/update_off.rs). Run from this folder, which only
-  ; administrators can change. Without it the task installs nothing and
-  ; updates ask for an administrator.
-  nsExec::Exec '"$INSTDIR\${EXE}" --set-up-update-choices'
-  updates_done:
+  ; The task that runs the updater as SYSTEM, where only administrators can
+  ; change this folder, and the place where each account keeps its "off" for
+  ; updates that install by themselves (desktop/update/src/win/update_off.rs).
+  ; Elsewhere updates ask for permission (see the top of this file). Without
+  ; the task they do too.
+  !insertmacro RunUpdater '--register --dir "$INSTDIR" --admin-only $AdminOnly'
 
   !insertmacro Progress "step shortcuts"
   CreateShortCut "$SMPROGRAMS\${DISPLAY}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 "" "" "Your phone, on your PC"
@@ -1517,7 +1291,7 @@ Section "Uninstall"
   ; With the app gone, every other rule for it goes too: an older setup's
   ; (Nectarlink) and the ones Windows made from its prompt.
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\${EXE}"'
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Nectarlink Update" /F'
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${UPDATE_TASK}" /F'
   nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${FINISH_TASK}" /F'
   ; Users can write here, so only our own files go, and the folders only
   ; when empty: a recursive delete as administrator could follow a junction.
@@ -1563,6 +1337,7 @@ Section "Uninstall"
     Delete "$INSTDIR\update.log"
     Delete "$INSTDIR\update-result.json"
     Delete "$INSTDIR\new.version"
+    RMDir /r /REBOOTOK "$INSTDIR\updater"
     Delete "$INSTDIR\uninstall.exe"
   ${EndIf}
 

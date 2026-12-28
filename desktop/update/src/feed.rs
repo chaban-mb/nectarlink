@@ -30,15 +30,24 @@
 //!   "seq": 1762165020, "signed_at": 1762165020 }
 //! ```
 
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
 use nectarlink_feed_signature::{self as signature, Freshness, PublicKeys, Stamp};
 use serde::Deserialize;
 
-use crate::{
-    platform::http::{self, Fresh},
-    version::{self, Channel},
-};
+use crate::version::{self, Channel};
+
+/// What a conditional GET found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fresh {
+    /// The same as the copy with that ETag.
+    NotModified,
+    /// New content, and its ETag when the server gave one.
+    Changed { body: Vec<u8>, etag: Option<String> },
+}
+
+/// Fetches a URL unless it's unchanged since the ETag, up to a number of bytes.
+pub type Get<'a> = &'a dyn Fn(&str, usize, Option<&str>) -> Result<Fresh, String>;
 
 /// Where the feeds are: `<FEEDS><channel>.sig.json`.
 const FEEDS: &str = "https://raw.githubusercontent.com/thtbee/nectarlink/channels/";
@@ -80,10 +89,10 @@ static CACHE: Mutex<Option<HashMap<Channel, Cached>>> = Mutex::new(None);
 /// The highest `seq` taken for each channel; loaded from [`SEQ_FILE`] on
 /// first use.
 static HIGHEST: Mutex<Option<HashMap<Channel, u64>>> = Mutex::new(None);
-/// Where the app keeps [`HIGHEST`], in its data folder. The update task and
-/// the elevated update (no data folder of their own) keep it in memory only:
-/// they install nothing older than what runs anyway.
-const SEQ_FILE: &str = "feed-seq.json";
+/// Where the app keeps [`HIGHEST`], in its data folder. The updater (no data
+/// folder of its own) keeps it in memory only: it installs nothing older than
+/// what runs anyway.
+pub const SEQ_FILE: &str = "feed-seq.json";
 
 /// A file name an updater may save under: plain characters only, never a path.
 pub fn is_plain_name(name: &str) -> bool {
@@ -152,10 +161,6 @@ fn judge(highest: &mut HashMap<Channel, u64>, channel: Channel, stamp: Stamp, no
     (verdict, after != before)
 }
 
-fn seq_file() -> Option<PathBuf> {
-    crate::core_host::try_data_dir().map(|dir| dir.join(SEQ_FILE))
-}
-
 fn parse_highest(text: &str) -> HashMap<Channel, u64> {
     serde_json::from_str::<HashMap<String, u64>>(text)
         .unwrap_or_default()
@@ -173,17 +178,17 @@ fn highest_text(highest: &HashMap<Channel, u64>) -> String {
 /// A feed that may be read, or `None` (with a log line) for one that isn't
 /// news: a replay, or signed too long ago. Neither is an error, so a check
 /// never fails over one.
-fn take(channel: Channel, feed: Feed, stamp: Stamp) -> Option<Feed> {
+fn take(channel: Channel, feed: Feed, stamp: Stamp, seq_file: Option<&Path>) -> Option<Feed> {
     let mut highest = HIGHEST.lock().unwrap_or_else(|e| e.into_inner());
     let highest = highest.get_or_insert_with(|| {
-        seq_file()
+        seq_file
             .and_then(|path| std::fs::read_to_string(path).ok())
             .map_or_else(HashMap::new, |text| parse_highest(&text))
     });
     let (verdict, changed) = judge(highest, channel, stamp, unix_now());
     if changed
-        && let Some(path) = seq_file()
-        && let Err(e) = std::fs::write(&path, highest_text(highest))
+        && let Some(path) = seq_file
+        && let Err(e) = std::fs::write(path, highest_text(highest))
     {
         tracing::debug!(error = %e, "couldn't keep the feed's sequence");
     }
@@ -209,19 +214,21 @@ fn take(channel: Channel, feed: Feed, stamp: Stamp) -> Option<Feed> {
     }
 }
 
-/// The channel's feed. `Ok(None)`: none is published (yet), or the one
+/// The channel's feed, read with `get`; [`SEQ_FILE`] is at `seq_file`. `Ok(None)`: none is published (yet), or the one
 /// served isn't news ([`take`]). Errors are network trouble or a feed that
 /// isn't one, or isn't signed.
-pub fn fetch(channel: Channel) -> Result<Option<Feed>, String> {
+pub fn fetch(channel: Channel, seq_file: Option<&Path>, get: Get<'_>) -> Result<Option<Feed>, String> {
     let url = format!("{FEEDS}{}.sig.json", channel.as_str());
     let cached =
         CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&channel).cloned());
-    match http::get_fresh(&url, signature::MAX_ENVELOPE, cached.as_ref().map(|(etag, ..)| etag.as_str())) {
+    match get(&url, signature::MAX_ENVELOPE, cached.as_ref().map(|(etag, ..)| etag.as_str())) {
         // Judged again: a feed that sat unchanged may have grown stale.
-        Ok(Fresh::NotModified) => Ok(cached.and_then(|(_, feed, stamp)| take(channel, feed, stamp))),
+        Ok(Fresh::NotModified) => {
+            Ok(cached.and_then(|(_, feed, stamp)| take(channel, feed, stamp, seq_file)))
+        }
         Ok(Fresh::Changed { body, etag }) => {
             let (feed, stamp) = read_signed(&body, channel, signature::PINNED)?;
-            let Some(feed) = take(channel, feed, stamp) else { return Ok(None) };
+            let Some(feed) = take(channel, feed, stamp, seq_file) else { return Ok(None) };
             let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             let cache = cache.get_or_insert_default();
             match etag {

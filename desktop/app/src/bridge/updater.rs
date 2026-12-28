@@ -271,7 +271,7 @@ impl qobject::Updater {
     /// The update on offer and when the feed last answered.
     fn refresh_update(mut self: Pin<&mut Self>) {
         // Its name for people: "0.1.5", or "Nightly 7 (Amber Clover)".
-        let version = crate::updater::available().map(|u| u.title()).unwrap_or_default();
+        let version = crate::updater::available().map(|u| crate::updater::title(&u)).unwrap_or_default();
         self.as_mut().set_update_version(QString::from(&version));
         self.as_mut().set_update_checked_at(crate::updater::last_checked() as f64);
         let off = crate::updater::off_for_another_account();

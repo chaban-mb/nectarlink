@@ -2,10 +2,10 @@
 // Additional permission: LICENSES/APP-STORE-EXCEPTION.md
 //! A new version is tried before it takes the old one's place (Windows).
 //!
-//! The update task has setup unpack it into `new` beside the running version, says so
+//! The updater (`nectarlink_update::service`) has setup unpack it into `new` beside the running version, says so
 //! ([`Outcome::Unpacked`]) and waits. This app, which keeps running, starts it as the user on a
 //! copy of the user's data (`crate::trial`), and answers with one line in the shared folder:
-//! `ok <version>` or `no <version>`. Without an `ok` in time the task removes it again, and
+//! `ok <version>` or `no <version>`. Without an `ok` in time it removes it again, and
 //! nothing has changed.
 //!
 //! Any user may write the answer. A false `ok` only skips a check that didn't exist before
@@ -15,62 +15,20 @@ use std::process::{Child, Command, Stdio};
 
 use super::*;
 
-/// The answer's file, in the shared folder.
-const ANSWER: &str = "update-trial";
 /// Where in the data folder the copy goes that a trial may change.
 const FOLDER: &str = "trial";
 /// How long the new version may take to say that it runs. It's read from the disk for the first
 /// time then, by a virus scanner too.
 const READY_WITHIN: Duration = Duration::from_secs(60);
-/// How long the task waits for the answer: the trial, and copying the data for it.
-#[cfg(windows)]
-const ANSWER_WITHIN: Duration = Duration::from_secs(180);
 /// How long the app waits for the task to unpack the new version, which may download it first.
 #[cfg_attr(not(windows), allow(dead_code))]
 const UNPACKED_WITHIN: Duration = Duration::from_secs(20 * 60);
 
-#[cfg(windows)]
-fn answer_file() -> PathBuf {
-    staging_dir().with_file_name(ANSWER)
-}
-
-/// Whether `answer` lets `version` be installed; `None` when it's about something else.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn read_answer(answer: &str, version: &str) -> Option<bool> {
-    match answer.trim().split_once(' ')? {
-        ("ok", about) if about == version => Some(true),
-        ("no", about) if about == version => Some(false),
-        _ => None,
-    }
-}
-
-/// The task's side: says that `version` is unpacked and waits for the answer. Needs
-/// administrator rights.
-#[cfg(windows)]
-pub(super) fn ask_for_a_trial(version: &str) -> Result<(), Outcome> {
-    let file = answer_file();
-    // One from before isn't about this one, even for the same version.
-    if file.symlink_metadata().is_ok() {
-        std::fs::remove_file(&file).map_err(|_| Outcome::NoAnswer)?;
-    }
-    result::note(version, Outcome::Unpacked);
-    let asked = Instant::now();
-    while asked.elapsed() < ANSWER_WITHIN {
-        std::thread::sleep(Duration::from_millis(500));
-        match read_small_file(&file).and_then(|answer| read_answer(&answer, version)) {
-            Some(true) => return Ok(()),
-            Some(false) => return Err(Outcome::Trial),
-            None => {}
-        }
-    }
-    Err(Outcome::NoAnswer)
-}
-
-/// The app's side: answers for `version`.
+/// Answers for `version`.
 #[cfg(windows)]
 pub(super) fn answer(version: &str, runs: bool) {
-    let line = format!("{} {version}", if runs { "ok" } else { "no" });
-    if let Err(e) = std::fs::write(answer_file(), line) {
+    use nectarlink_update::shared::{trial_answer, trial_file};
+    if let Err(e) = std::fs::write(trial_file(), trial_answer(version, runs)) {
         // The task gives up in a while, and the update is tried again later.
         tracing::warn!(error = %e, "can't tell the update task how the trial went");
     }
@@ -259,15 +217,6 @@ fn spawn_quietly(cmd: &mut Command) -> std::io::Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_answer_counts_only_for_its_version() {
-        assert_eq!(read_answer("ok 0.2.0", "0.2.0"), Some(true));
-        assert_eq!(read_answer("no 0.2.0\r\n", "0.2.0"), Some(false));
-        for other in ["ok 0.1.9", "ok 0.2.0 x", "ok", "", "OK 0.2.0", "yes 0.2.0"] {
-            assert_eq!(read_answer(other, "0.2.0"), None, "{other}");
-        }
-    }
 
     #[test]
     fn only_a_result_from_after_asking_counts() {

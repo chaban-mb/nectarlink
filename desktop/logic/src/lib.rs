@@ -24,7 +24,6 @@ pub mod rows;
 pub mod search;
 pub mod section_status;
 pub mod switch_worker;
-pub mod version;
 pub mod video_colors;
 pub mod video_file;
 pub mod video_tracks;

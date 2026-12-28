@@ -100,7 +100,7 @@ function InstalledFiles {
 }
 function UpdateLeftovers {
     @(Get-ChildItem -LiteralPath $dir -Force |
-        Where-Object { $_.Name -in 'new', 'new.version', 'update.busy', 'finish-update.cmd' -or ($_.Name -like '*.old' -and $_.Name -notlike '*.dll.*.old') } |
+        Where-Object { $_.Name -in 'new', 'new.version', 'previous', 'update.busy', 'finish-update.cmd' -or ($_.Name -like '*.old' -and $_.Name -notlike '*.dll.*.old') } |
         ForEach-Object Name) +
         @(Get-ScheduledTask -TaskName 'Nectarlink Finish Update' -ErrorAction SilentlyContinue | ForEach-Object TaskName) +
         @(if ((Get-ItemProperty 'HKLM:\Software\Nectarlink').PSObject.Properties['Updating']) { 'Updating' })

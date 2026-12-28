@@ -263,7 +263,7 @@ function InstalledFiles {
         ForEach-Object { "$($_.FullName.Substring($dir.Length + 1)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } | Sort-Object)
 }
 function UpdateLeftovers {
-    @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -in 'new', 'new.version', 'update.busy', 'finish-update.cmd' -or $_.Name -like '*.old' } |
+    @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -in 'new', 'new.version', 'previous', 'update.busy', 'finish-update.cmd' -or $_.Name -like '*.old' } |
         ForEach-Object Name) + @(Get-ScheduledTask -TaskName 'Nectarlink Finish Update' -ErrorAction SilentlyContinue | ForEach-Object TaskName) +
         @(if ((Get-ItemProperty 'HKLM:\Software\Nectarlink').PSObject.Properties['Updating']) { 'Updating' })
 }
@@ -314,7 +314,7 @@ Check "$newVersion replaced it" ((DisplayVersion) -eq $newVersion -and (Get-File
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $task = try { $scheduler.GetFolder('\').GetTask('Nectarlink Update') } catch { $null }
-Check "the update task is there after the update" ($null -ne $task -and $task.Definition.Actions.Item(1).Path.Trim('"') -eq $exe)
+Check "the update task is there after the update" ($null -ne $task -and $task.Definition.Actions.Item(1).Path.Trim('"') -eq (Get-ItemProperty 'HKLM:\Software\Nectarlink').Updater)
 Check 'the log says it finished' ((Get-Content (Join-Path $dir 'update.log') -Tail 1) -eq 'setup finished')
 Check 'so does the result' ((LastResult).outcome -eq 'worked')
 # The camera service may keep a DLL set aside until the next restart.
@@ -326,13 +326,16 @@ Check "nothing of the update is left$(if ($left) { " ($($left -join ', '))" })" 
 function CutOff {
     $new = Join-Path $dir 'new'
     New-Item -ItemType Directory $new | Out-Null
+    $previous = Join-Path $dir 'previous'
+    New-Item -ItemType Directory $previous | Out-Null
     foreach ($name in 'platforms', 'nectarlink-desktop.exe') {
         Copy-Item -Recurse (Join-Path $dir $name) $new
-        Rename-Item (Join-Path $dir $name) "$name.7.old"
+        Move-Item (Join-Path $dir $name) $previous
     }
     Copy-Item (Join-Path $dir 'Qt6Core.dll') $new
     Set-Content (Join-Path $dir 'Qt6Core.dll') 'old'
     Set-ItemProperty 'HKLM:\Software\Nectarlink' -Name Updating -Value 1 -Type DWord
+    Set-ItemProperty 'HKLM:\Software\Nectarlink' -Name UpdatingTo -Value $newVersion
 }
 function CheckWhole($what) {
     $after = @(InstalledFiles | Where-Object { $_ -notlike '*.dll.*.old *' })
@@ -344,12 +347,11 @@ function CheckWhole($what) {
 $whole = @(InstalledFiles | Where-Object { $_ -notlike '*.dll.*.old *' })
 CutOff
 # As the task runs it.
-$finish = Join-Path $dir 'finish-update.cmd'
-Copy-Item (Join-Path $PSScriptRoot '..\desktop\installer\finish-update.cmd') $finish
+$finish = (Get-ItemProperty 'HKLM:\Software\Nectarlink').Updater
 $busy = [IO.File]::Open((Join-Path $dir 'update.busy'), 'Create', 'Write', 'Read')
-try { Start-Process cmd.exe -ArgumentList "/d /s /c `"`"$finish`" 7 $newVersion`"" -Wait -WindowStyle Hidden } finally { $busy.Dispose() }
+try { Start-Process $finish -ArgumentList '--finish' -Wait -WindowStyle Hidden } finally { $busy.Dispose(); Remove-Item (Join-Path $dir 'update.busy') }
 Check 'it leaves an update that still runs alone' (Test-Path (Join-Path $dir 'new\platforms'))
-Start-Process cmd.exe -ArgumentList "/d /s /c `"`"$finish`" 7 $newVersion`"" -Wait -WindowStyle Hidden
+Start-Process $finish -ArgumentList '--finish' -Wait -WindowStyle Hidden
 CheckWhole 'an update that was cut off is finished at the next start'
 CutOff
 $update = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru

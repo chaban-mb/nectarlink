@@ -53,16 +53,8 @@ pub(crate) struct Options {
     pub(crate) register_package: bool,
     /// Out-of-process Windows 11 Widget Board COM server (`--widget-provider`).
     pub(crate) widget_provider: bool,
-    /// The update task's job, as SYSTEM (`--update-service`, see `updater`).
+    /// What the update task ran up to 0.1.8 (`--update-service`, see `updater`).
     pub(crate) update_service: bool,
-    /// The same after the administrator prompt, with no task: the channel
-    /// to follow (`--update-elevated <channel>`, see `updater`).
-    pub(crate) update_elevated: Option<String>,
-    /// The installer's step (Windows, elevated): set up where each account
-    /// keeps its "off" for updates that install by themselves
-    /// (`--set-up-update-choices`, see `win::update_off`).
-    #[cfg(windows)]
-    pub(crate) set_up_update_choices: bool,
     /// The installer's window (`--setup --installer <setup.exe>`, see `setup`).
     pub(crate) setup: Option<PathBuf>,
     /// The uninstaller's window (`--remove [--installed <folder>]`).
@@ -204,16 +196,6 @@ pub(crate) fn parse_options_from<I: IntoIterator<Item = std::ffi::OsString>>(ite
             Some(updater::SERVICE_ARG) => {
                 in_share = false;
                 options.update_service = true;
-            }
-            Some(updater::ELEVATED_ARG) => {
-                in_share = false;
-                options.update_elevated =
-                    Some(args.next().and_then(|a| a.into_string().ok()).unwrap_or_default());
-            }
-            #[cfg(windows)]
-            Some(platform::update_off::SET_UP_ARG) => {
-                in_share = false;
-                options.set_up_update_choices = true;
             }
             Some(core_stop::REOPENED_ARG) => {
                 in_share = false;

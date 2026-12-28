@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional permission: LICENSES/APP-STORE-EXCEPTION.md
+//! The scheduled tasks, as Task Scheduler takes them.
+//!
+//! Registered with schtasks from a definition rather than PowerShell, which security software
+//! can hold up without a word, leaving setup stuck.
+
+use std::path::Path;
+
+/// The task any signed-in user may start. It installs a newer release.
+pub const UPDATE: &str = "Nectarlink Update";
+/// The task that finishes a swap that was cut off, at the next start or sign-in (starting a PC
+/// that was shut down with fast startup isn't a start). It's there only while files are swapped.
+pub const FINISH: &str = "Nectarlink Finish Update";
+
+/// SYSTEM and administrators may change it, signed-in users may read and start it.
+const USERS_MAY_START: &str = "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)";
+const ADMINS_ONLY: &str = "D:(A;;FA;;;SY)(A;;FA;;;BA)";
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The definition of the task `name`, which runs `updater` with `argument` as SYSTEM.
+fn definition(name: &str, updater: &Path, argument: &str) -> String {
+    let (description, security, triggers, limit) = if name == UPDATE {
+        ("Installs new versions of NectarLink from its GitHub releases.", USERS_MAY_START, "", "PT45M")
+    } else {
+        (
+            "Finishes an update of NectarLink that was cut off.",
+            ADMINS_ONLY,
+            "  <Triggers><BootTrigger/><LogonTrigger/></Triggers>\r\n",
+            "PT5M",
+        )
+    };
+    let command = escaped(&updater.to_string_lossy());
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
+         <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
+         \x20 <RegistrationInfo>\r\n\
+         \x20   <Description>{description}</Description>\r\n\
+         \x20   <SecurityDescriptor>{security}</SecurityDescriptor>\r\n\
+         \x20 </RegistrationInfo>\r\n\
+         {triggers}\
+         \x20 <Principals>\r\n\
+         \x20   <Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>\r\n\
+         \x20 </Principals>\r\n\
+         \x20 <Settings>\r\n\
+         \x20   <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n\
+         \x20   <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n\
+         \x20   <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n\
+         \x20   <AllowStartOnDemand>true</AllowStartOnDemand>\r\n\
+         \x20   <Enabled>true</Enabled>\r\n\
+         \x20   <ExecutionTimeLimit>{limit}</ExecutionTimeLimit>\r\n\
+         \x20 </Settings>\r\n\
+         \x20 <Actions Context=\"Author\">\r\n\
+         \x20   <Exec><Command>\"{command}\"</Command><Arguments>{argument}</Arguments></Exec>\r\n\
+         \x20 </Actions>\r\n\
+         </Task>\r\n"
+    )
+}
+
+/// As a UTF-16 file with its mark, which schtasks wants.
+fn as_utf16(text: &str) -> Vec<u8> {
+    std::iter::once(0xFEFF).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+}
+
+#[cfg(windows)]
+fn schtasks(args: &[&std::ffi::OsStr]) -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Some(windows) = crate::win::admin_folder::windows_dir() else { return false };
+    std::process::Command::new(windows.join(r"System32\schtasks.exe"))
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Registers the task `name`, in place of one there is. `updater` is in a folder only
+/// administrators can change, and so is the file this writes beside it for a moment.
+#[cfg(windows)]
+pub fn register(name: &str, updater: &Path, argument: &str) -> bool {
+    let file = updater.with_extension("xml");
+    let written = std::fs::write(&file, as_utf16(&definition(name, updater, argument)));
+    let made = written.is_ok()
+        && schtasks(&[
+            "/Create".as_ref(),
+            "/TN".as_ref(),
+            name.as_ref(),
+            "/XML".as_ref(),
+            file.as_ref(),
+            "/F".as_ref(),
+        ]);
+    let _ = std::fs::remove_file(file);
+    made
+}
+
+#[cfg(windows)]
+pub fn remove(name: &str) -> bool {
+    schtasks(&["/Delete".as_ref(), "/TN".as_ref(), name.as_ref(), "/F".as_ref()])
+}
+
+/// Starts the task `name`, which any signed-in user may do with [`UPDATE`].
+#[cfg(windows)]
+pub fn start(name: &str) -> bool {
+    schtasks(&["/Run".as_ref(), "/TN".as_ref(), name.as_ref()])
+}
+
+/// Whether the task `name` is there.
+#[cfg(windows)]
+pub fn exists(name: &str) -> bool {
+    schtasks(&["/Query".as_ref(), "/TN".as_ref(), name.as_ref()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_update_task_can_be_started_by_users_and_only_the_other_starts_itself() {
+        let updater = Path::new(r"D:\Apps & <more>\Nectarlink\updater\nectarlink-updater-1.exe");
+        let update = definition(UPDATE, updater, "--service");
+        assert!(update.contains(USERS_MAY_START) && !update.contains("Trigger"));
+        assert!(update.contains(
+            r#"<Command>"D:\Apps &amp; &lt;more&gt;\Nectarlink\updater\nectarlink-updater-1.exe"</Command><Arguments>--service</Arguments>"#
+        ));
+        let finish = definition(FINISH, updater, "--finish");
+        assert!(finish.contains(ADMINS_ONLY) && !finish.contains(";AU)"));
+        assert!(finish.contains("<BootTrigger/><LogonTrigger/>"));
+        for task in [update, finish] {
+            assert!(task.contains("<UserId>S-1-5-18</UserId>") && task.ends_with("</Task>\r\n"));
+            assert_eq!(as_utf16(&task)[..4], [0xFF, 0xFE, b'<', 0]);
+        }
+    }
+}

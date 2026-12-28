@@ -51,7 +51,6 @@ mod disconnect_alerts;
 mod discord_presence;
 mod doctor;
 mod drag_files;
-mod feed;
 mod folder_sync;
 pub(crate) use nectarlink_desktop_logic::fonts;
 mod gamepad;
@@ -161,7 +160,7 @@ mod tray_clicks;
 mod update_relay;
 mod updater;
 mod video_player;
-pub(crate) use nectarlink_desktop_logic::version;
+pub(crate) use nectarlink_update::version;
 #[cfg(any(windows, test))]
 mod volume_keys;
 mod web_share;
@@ -342,6 +341,8 @@ fn main() -> ExitCode {
     // apartment (#1099).
     #[cfg(windows)]
     platform::keep_mta();
+    #[cfg(windows)]
+    platform::http::name_as(env!("CARGO_PKG_VERSION"));
     // Before any thread: programs started from here mustn't get this app's Qt.
     #[cfg(target_os = "linux")]
     // SAFETY: nothing above starts a thread on Linux.
@@ -414,19 +415,6 @@ fn main() -> ExitCode {
     }
     if options.update_service {
         return updater::run_service();
-    }
-    if let Some(channel) = &options.update_elevated {
-        return updater::run_elevated(Some(channel.as_str()));
-    }
-    #[cfg(windows)]
-    if options.set_up_update_choices {
-        return match platform::update_off::set_up() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("nectarlink: update choices: {e}");
-                ExitCode::FAILURE
-            }
-        };
     }
     if options.register_vcam {
         return match platform::vcam::register_hklm() {
@@ -1166,28 +1154,6 @@ mod tests {
             assert!(opts.share.is_none() && !opts.minimized, "{args:?}");
         }
         assert_eq!(parse_options_from(["--minimized"].into_iter().map(OsString::from)).qml_from, None);
-    }
-
-    #[test]
-    fn parse_options_recognizes_the_elevated_update_flag() {
-        let opts = parse_options_from([updater::ELEVATED_ARG, "nightly"].into_iter().map(OsString::from));
-        assert_eq!(opts.update_elevated.as_deref(), Some("nightly"));
-        assert!(!opts.update_service && !opts.open_after);
-        let args = [updater::ELEVATED_ARG, "stable", updater::OPEN_AFTER_ARG];
-        let opts = parse_options_from(args.into_iter().map(OsString::from));
-        assert_eq!((opts.update_elevated.as_deref(), opts.open_after), (Some("stable"), true));
-        assert!(
-            parse_options_from(["--minimized"].into_iter().map(OsString::from)).update_elevated.is_none()
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn parse_options_recognizes_the_update_choices_step() {
-        let opts = parse_options_from([platform::update_off::SET_UP_ARG].into_iter().map(OsString::from));
-        assert!(opts.set_up_update_choices);
-        assert!(!opts.update_service);
-        assert!(!parse_options_from(["--minimized"].into_iter().map(OsString::from)).set_up_update_choices);
     }
 
     #[test]

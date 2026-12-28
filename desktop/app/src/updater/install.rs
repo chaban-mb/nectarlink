@@ -83,7 +83,7 @@ pub fn install(progress: impl FnMut(u64, u64)) -> Result<(), String> {
             Err(NotInstalled::Task(e)) => {
                 tracing::warn!(error = e, "the update task didn't start; asking for permission instead")
             }
-            Err(NotInstalled::Update(outcome)) => return Err(stopped_text(outcome.stopped())),
+            Err(NotInstalled::Update(outcome)) => return Err(stopped_text(result::stopped(outcome))),
         }
     }
     if !eligible(started, *revision(), channel(), &update) {
@@ -148,7 +148,7 @@ impl std::fmt::Display for StageError {
     }
 }
 
-/// The flag the relauncher passes to the new version.
+/// The flag the new version is opened with (`nectarlink_update::open`).
 pub const UPDATED_ARG: &str = "--updated";
 
 /// The file that remembers which version last ran, to notice an update
@@ -203,7 +203,7 @@ pub fn announce_update(previous: String, shown: bool) {
     );
 }
 
-/// Why setup stopped, by what it wrote to `update.log` (`nectarlink.nsi`).
+/// Why an update stopped, where there's something to say about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stopped {
     NoSpace,
@@ -212,18 +212,7 @@ pub(super) enum Stopped {
     Trial,
 }
 
-/// From the last line of `update.log`.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(super) fn why_stopped(log: &str) -> Option<Stopped> {
-    let last = log.lines().rfind(|line| !line.trim().is_empty())?;
-    match last.trim().strip_prefix("setup stopped: ")? {
-        "not enough free space" => Some(Stopped::NoSpace),
-        "some files were in use" => Some(Stopped::InUse),
-        _ => None,
-    }
-}
-
-/// The relauncher opened this version again because the update didn't
+/// The updater opened this version again because the update didn't
 /// install. Said once for each version.
 pub fn announce_update_failed(shown: bool) {
     tracing::warn!("the update didn't install");
@@ -233,16 +222,8 @@ pub fn announce_update_failed(shown: bool) {
     after_start(
         shown,
         tr!("Updater", "The update didn't install"),
-        stopped_text(result::last().and_then(|last| last.outcome.stopped())),
+        stopped_text(result::last().and_then(|last| result::stopped(last.outcome))),
     );
-}
-
-/// What `update.log` says, empty without one.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(super) fn update_log() -> String {
-    let log = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("update.log")));
-    let log = log.and_then(|path| std::fs::read(path).ok()).unwrap_or_default();
-    String::from_utf8_lossy(&log).into_owned()
 }
 
 /// Why an update didn't install, for the user.

@@ -3,30 +3,13 @@
 
 use super::*;
 
-/// After the elevated update started the installer: how long until that has
-/// asked this copy to quit, at the latest.
+/// Once the new version may be installed: how long until setup has asked this copy to quit, at
+/// the latest.
 #[cfg(windows)]
 const INSTALLER_CLOSES_WITHIN: Duration = Duration::from_secs(3 * 60);
 
-/// Waits for the installer to close this copy, which ends this wait too. It returns when
-/// setup says in `update.log` that it stopped, or when none closed this copy in time, as
-/// when there was nothing to install. `before`: the log before setup started.
-#[cfg(windows)]
-fn installer_stopped(before: &str) -> Option<Stopped> {
-    let deadline = Instant::now() + INSTALLER_CLOSES_WITHIN;
-    while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_secs(2));
-        let log = update_log();
-        let new = log.strip_prefix(before).unwrap_or(&log);
-        if new.lines().any(|line| line.starts_with("setup stopped: ")) {
-            return why_stopped(new);
-        }
-    }
-    None
-}
-
 /// The installer with Windows' administrator prompt (no update task). The
-/// prompt is for this program ([`run_elevated`]), not the download: a file
+/// prompt is for the updater, not the download: a file
 /// in a folder this account can change could be swapped between being
 /// checked and being run, so it's checked and run only once elevated, from
 /// a copy only administrators can change. The download staged here is
@@ -44,10 +27,10 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
         result::count(Outcome::NotStarted);
         tr!("Updater", "The update couldn't be started. Try again.")
     };
-    let exe = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
-    let log_before = update_log();
+    let exe = updater_exe().map_err(failed)?;
     let before = result::last();
-    let process = match elevated::start(&exe, &format!("{ELEVATED_ARG} {}", channel().as_str())) {
+    let arguments = format!("{} {}", nectarlink_update::service::ELEVATED_ARG, channel().as_str());
+    let process = match elevated::start(&exe, &arguments) {
         Ok(process) => process,
         Err(elevated::Error::Declined) => {
             // The user's own choice: not a failure to count.
@@ -59,31 +42,20 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
     let ready = match trial::wait_and_try(before.as_ref(), || process.exit_code().is_some()) {
         Ok(ready) => ready,
         Err(outcome) => {
-            let reason = process.exit_code().and_then(ServiceExit::from_code).map(ServiceExit::reason);
-            tracing::warn!(?outcome, reason, "the elevated update didn't install");
+            tracing::warn!(?outcome, "the elevated update didn't install");
             result::count(outcome);
-            return Err(stopped_text(outcome.stopped()));
+            return Err(stopped_text(result::stopped(outcome)));
         }
     };
-    let relauncher = spawn_relauncher(&exe, env!("CARGO_PKG_VERSION"), true, RELAUNCHER_READY);
-    if let Some(version) = &ready {
-        trial::answer(version, relauncher.is_ok());
-        if let Err(e) = relauncher {
-            return Err(failed(e));
-        }
-    }
+    let opener = hand_over(ready.as_deref(), true).map_err(failed)?;
+    // Setup closes this copy, which ends this wait too.
     std::thread::spawn(move || {
-        let why = installer_stopped(&log_before);
-        if let Ok(relauncher) = relauncher {
-            relauncher.cancel();
-        }
-        tracing::warn!(?why, "the installer stopped before it closed this copy");
-        result::count(match why {
-            Some(Stopped::NoSpace) => Outcome::NoSpace,
-            Some(Stopped::InUse) => Outcome::InUse,
-            Some(Stopped::Trial) | None => Outcome::Other,
-        });
-        crate::bridge::updater::installer_stopped(stopped_text(why));
+        process.wait(INSTALLER_CLOSES_WITHIN);
+        opener.cancel();
+        let outcome = result::last().map_or(Outcome::Other, |last| last.outcome);
+        tracing::warn!(?outcome, "the installer stopped before it closed this copy");
+        result::count(outcome);
+        crate::bridge::updater::installer_stopped(stopped_text(result::stopped(outcome)));
     });
     Ok(())
 }
@@ -105,7 +77,7 @@ apt-get install -y -- \"$dst\" || dpkg -i -- \"$dst\"\n";
 
 /// Installs the RPM in `$1` with whichever package manager the system has.
 /// Its SHA-256 is checked before this runs; release RPMs aren't GPG-signed.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 macro_rules! rpm_install_command {
     () => {
         "\
@@ -115,7 +87,7 @@ else rpm -U --replacepkgs -- \"$1\"; fi"
     };
 }
 
-#[cfg(not(windows))]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) const RPM_INSTALL_COMMAND: &str = rpm_install_command!();
 
 /// The `.rpm` counterpart of [`PRIVILEGED_DEB_INSTALL_SCRIPT`].

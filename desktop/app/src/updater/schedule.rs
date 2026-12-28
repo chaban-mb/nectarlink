@@ -120,7 +120,7 @@ pub fn check_now(told: bool) -> Option<String> {
             if new {
                 announce(&update);
             }
-            Some(tr!("Updater", "NectarLink %1 is available.", update.title()))
+            Some(tr!("Updater", "NectarLink %1 is available.", title(&update)))
         }
         Ok(None) => {
             nothing_newer();
@@ -170,7 +170,7 @@ fn announce(update: &Update) {
     toast::show(toast::Toast {
         device: TOAST_GROUP.into(),
         key: AVAILABLE_TOAST_KEY.into(),
-        title: tr!("Updater", "NectarLink %1 is available", update.title()),
+        title: tr!("Updater", "NectarLink %1 is available", title(update)),
         body: tr!("Updater", "Update now, or later from Settings."),
         attribution: "NectarLink".into(),
         icon: None,
@@ -209,17 +209,10 @@ pub(super) fn quiet() -> bool {
         && crate::quit::gather(false).is_empty()
 }
 
-/// Whether the installer registered [`TASK`] on this PC.
+/// Whether setup registered [`TASK`] on this PC.
 #[cfg(windows)]
 pub(super) fn task_registered() -> bool {
-    let Some(windows) = crate::platform::admin_folder::windows_dir() else { return false };
-    std::process::Command::new(windows.join(r"System32\schtasks.exe"))
-        .args(["/Query", "/TN", TASK])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    nectarlink_update::tasks::exists(TASK)
 }
 
 #[cfg(not(windows))]

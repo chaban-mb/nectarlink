@@ -255,7 +255,7 @@ Signing. Either plugs in after `package.ps1` builds the installer, before
 
 ## How the apps update
 
-- **Windows** (`desktop/app/src/updater/`): checks its channel's feed 30
+- **Windows** (`desktop/app/src/updater/` and `desktop/update/`): checks its channel's feed 30
   seconds after start, then every 12 hours on Stable and every hour on
   Nightly (twice as long on battery), and sooner when a phone tells it of a
   build (`update_relay.rs`, `event.update`); it tells its phones when it sees
@@ -264,10 +264,12 @@ Signing. Either plugs in after `package.ps1` builds the installer, before
   may change it, and it only picks between this repository's own builds. With **Install updates automatically** on,
   it waits until nobody has used the PC for 10 minutes and nothing is in
   progress, then starts the **Nectarlink Update** task that the installer
-  registers (`desktop/installer/nectarlink.nsi`). The task runs as SYSTEM,
-  downloads and checks the installer itself, and runs it silently; a hidden
-  relauncher reopens the app afterwards. The task logs to `update.log` in the
-  install folder. Details and the security reasoning:
+  registers (`desktop/installer/nectarlink.nsi`). It runs a small program of its
+  own, `nectarlink-updater.exe`, as SYSTEM, which downloads and checks the
+  installer itself, has it unpacked beside the running version, waits until the
+  app tried that (`--trial`), and then installs it. The same program, left
+  waiting as the user, reopens the app. The task logs to `update.log` in the
+  install folder and writes the result to `update-result.json`. Details and the security reasoning:
   [security model](security-model.md#automatic-updates-and-release-verification).
 - **Android** (`update/AppUpdater.kt`): hears of new builds from its PC
   (`onHint`), and checks on its own daily on Stable or every hour on
