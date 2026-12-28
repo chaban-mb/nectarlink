@@ -6,7 +6,8 @@
 //! alone, so it can wait for setup and works when the app doesn't. The update task runs it as
 //! SYSTEM ([`service`]); setup runs it to swap the files and to register the tasks
 //! ([`installed`]); and the app leaves it waiting, as the user, to open the new version
-//! ([`open`]). It has no window, no Qt and no settings of its own.
+//! ([`open`]) and watch it until it ran properly once ([`watch`]). When it never does, or the user
+//! asks, it goes back to the version before ([`previous`]). It has no window, no Qt and no settings of its own.
 
 pub mod download;
 pub mod feed;
@@ -15,13 +16,17 @@ pub mod installed;
 pub mod offer;
 #[cfg(windows)]
 pub mod open;
+pub mod previous;
 pub mod result;
 #[cfg(windows)]
 pub mod service;
 pub mod shared;
 pub mod swap;
 pub mod tasks;
+#[cfg(feature = "test-feed")]
+pub mod test_feed;
 pub mod version;
+pub mod watch;
 #[cfg(windows)]
 pub mod win;
 

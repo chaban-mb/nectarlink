@@ -54,6 +54,10 @@ pub mod qobject {
         /// How the last update went, as JSON: `{ version, at, why }`, `why`
         /// empty when it worked ("" when there was none).
         #[qproperty(QString, last_update)]
+        /// The version before, while it's kept ("" when none is).
+        #[qproperty(QString, go_back_to)]
+        /// Until when it's kept, Unix seconds.
+        #[qproperty(f64, go_back_until)]
         type Updater = super::UpdaterRust;
 
         /// Checks for an update now and says what it found.
@@ -62,6 +66,17 @@ pub mod qobject {
         /// Downloads and installs the update found.
         #[qinvokable]
         fn install_update(self: Pin<&mut Updater>);
+        /// Asks the version before what it could do with the data, for
+        /// `goBackAsked`.
+        #[qinvokable]
+        fn ask_about_going_back(self: Pin<&mut Updater>);
+        /// What going back would keep: "everything", "copy" (this PC's data
+        /// from before the update) or "nothing" (it can't).
+        #[qsignal]
+        fn go_back_asked(self: Pin<&mut Updater>, keeps: QString);
+        /// Goes back to the version before. NectarLink reopens by itself.
+        #[qinvokable]
+        fn go_back(self: Pin<&mut Updater>);
         /// This build's release notes and the ones before, as JSON (#461), in
         /// Chinese where they're translated and the app is in it (#1164).
         #[qinvokable]
@@ -98,6 +113,8 @@ pub struct UpdaterRust {
     update_status: QString,
     update_checked_at: f64,
     last_update: QString,
+    go_back_to: QString,
+    go_back_until: f64,
 }
 
 /// The Updater's thread handle while QML has one.
@@ -276,6 +293,9 @@ impl qobject::Updater {
         self.as_mut().set_update_checked_at(crate::updater::last_checked() as f64);
         let off = crate::updater::off_for_another_account();
         self.as_mut().set_off_for_another_account(off);
+        let (version, until) = crate::updater::kept_version().unwrap_or_default();
+        self.as_mut().set_go_back_to(QString::from(&version));
+        self.as_mut().set_go_back_until(until as f64);
         self.as_mut().set_last_update(QString::from(&crate::updater::last_update_json()));
     }
 
@@ -305,6 +325,30 @@ impl qobject::Updater {
 
     pub fn install_update(self: Pin<&mut Self>) {
         install_update_in_background();
+    }
+
+    pub fn ask_about_going_back(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        nectarlink_core::threads::spawn("go-back-ask", move || {
+            let keeps = crate::updater::what_going_back_keeps().as_str();
+            let _ = qt.queue(move |object| object.go_back_asked(QString::from(keeps)));
+        });
+    }
+
+    pub fn go_back(self: Pin<&mut Self>) {
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        show_install(-1.0, tr!("App", "Going back. NectarLink reopens by itself."));
+        let spawned = nectarlink_core::threads::spawn("go-back", || {
+            if let Err(message) = crate::updater::go_back() {
+                install_failed();
+                emit_toast(message);
+            }
+        });
+        if spawned.is_none() {
+            install_failed();
+        }
     }
 
     pub fn whats_new(&self) -> QString {

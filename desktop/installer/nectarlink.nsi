@@ -174,6 +174,7 @@ Var Unpacked
 ; desktop/update/src/tasks.rs has these too.
 !define UPDATE_TASK "Nectarlink Update"
 !define FINISH_TASK "Nectarlink Finish Update"
+!define WATCH_TASK "Nectarlink Watch Update"
 !define UNINSTALL_FOLDER_ERROR "Couldn't uninstall NectarLink. Check the installation folder and its permissions."
 
 ; Makes $INSTDIR the full path Windows itself opens (GetFullPathNameW), so
@@ -300,7 +301,7 @@ Function .onInit
       ; An update that was cut off can have left the folder without the app.
       ReadRegDWORD $1 HKLM "Software\${APP}" "Updating"
       ${If} $0 != ""
-        ${If} $1 == 1
+        ${If} $1 != ""
         ${OrIf} ${FileExists} "$0\${EXE}"
           StrCpy $INSTDIR $0
         ${EndIf}
@@ -885,7 +886,7 @@ Section "Install"
     ReadRegStr $FromVersion HKLM "${UNINSTALL_KEY}" "DisplayVersion"
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
     ${If} $PreviousDir != ""
-    ${AndIf} $R0 != 1
+    ${AndIf} $R0 == ""
     ${AndIfNot} ${FileExists} "$PreviousDir\${EXE}"
       StrCpy $PreviousDir ""
     ${EndIf}
@@ -905,6 +906,16 @@ Section "Install"
       ClearErrors
     ${Else}
       Call CheckSpace
+      ${If} ${Errors} ; Which clears the flag.
+        ${If} $DirChecked == 1
+        ${AndIf} ${FileExists} "$INSTDIR\previous\*.*"
+          ; Rather no way back to the version before last than no update.
+          RMDir /r "$INSTDIR\previous"
+          Call CheckSpace
+        ${Else}
+          SetErrors
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
     ${If} ${Errors}
       !insertmacro StopSetup "${SPACE_ERROR}" "not enough free space" "no_space"
@@ -983,7 +994,7 @@ Section "Install"
     ${IfNot} ${Errors}
       Delete "$INSTDIR\new.version"
       ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
-      ${If} $R0 != 1
+      ${If} $R0 == ""
         RMDir /r "$INSTDIR\new"
       ${EndIf}
       SetErrorLevel 0
@@ -991,7 +1002,7 @@ Section "Install"
     ${EndIf}
     ${If} $UnpackOnly == 1
       ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
-      ${If} $R0 == 1
+      ${If} $R0 != ""
         ; An update that was cut off has to be finished first, without the app.
         SetErrorLevel 4
         Quit
@@ -1007,7 +1018,7 @@ Section "Install"
     ; What an update that was cut off still had to put in its place goes
     ; first, so this one starts from a whole version, and has it to go back to.
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
-    ${If} $R0 == 1
+    ${If} $R0 != ""
       !insertmacro RunUpdater '--finish --dir "$INSTDIR"'
       ${If} $0 != 0
         !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
@@ -1077,10 +1088,12 @@ Section "Install"
   ; Puts "new" in place by renaming. Cut off, it goes on at the next start.
   !insertmacro RunUpdater '--swap --dir "$INSTDIR" --to ${DISPLAY_VERSION} --admin-only $AdminOnly'
   ${If} $0 != 0
-    ${If} $0 != 4
+    ; Still under way: not even the old files could all be put back, or something
+    ; ended the updater. It goes on later, and needs what's in "new".
+    ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
+    ${If} $R0 == ""
       RMDir /r "$INSTDIR\new"
     ${EndIf}
-    ; 4: not even the old ones could all be put back. It goes on with that later.
     !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
   ${EndIf}
   ; Everything in the folder gets its owner below, and nobody else can open
@@ -1092,6 +1105,10 @@ Section "Install"
   ; sign-in DLLs loaded.
   !insertmacro DeleteSetAside "/REBOOTOK"
 
+  ; The one from before goes back with its version.
+  ${If} ${FileExists} "$INSTDIR\previous\${EXE}"
+    Rename "$INSTDIR\uninstall.exe" "$INSTDIR\previous\uninstall.exe"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ${If} $CustomFolder == 1
     ; Include newly extracted directories and the uninstaller itself.
@@ -1292,6 +1309,7 @@ Section "Uninstall"
   ; (Nectarlink) and the ones Windows made from its prompt.
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\${EXE}"'
   nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${UPDATE_TASK}" /F'
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${WATCH_TASK}" /F'
   nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "${FINISH_TASK}" /F'
   ; Users can write here, so only our own files go, and the folders only
   ; when empty: a recursive delete as administrator could follow a junction.
@@ -1311,6 +1329,7 @@ Section "Uninstall"
   Delete "$APPDATA\${APP}\update-channel"
   Delete "$APPDATA\${APP}\update-auto"
   Delete "$APPDATA\${APP}\update-trial"
+  Delete "$APPDATA\${APP}\update-ask"
   Delete "$APPDATA\${APP}\update-feed.json"
   Delete "$APPDATA\${APP}\updates\keep.*"
   RMDir "$APPDATA\${APP}\updates"
@@ -1338,6 +1357,8 @@ Section "Uninstall"
     Delete "$INSTDIR\update-result.json"
     Delete "$INSTDIR\new.version"
     RMDir /r /REBOOTOK "$INSTDIR\updater"
+    RMDir /r /REBOOTOK "$INSTDIR\previous"
+    Delete "$INSTDIR\previous.added"
     Delete "$INSTDIR\uninstall.exe"
   ${EndIf}
 

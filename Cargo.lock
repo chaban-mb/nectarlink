@@ -2667,7 +2667,6 @@ dependencies = [
  "nectarlink-adb",
  "nectarlink-core",
  "nectarlink-desktop-logic",
- "nectarlink-feed-signature",
  "nectarlink-protocol",
  "nectarlink-update",
  "nectarlink-vcam",

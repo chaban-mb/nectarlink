@@ -272,6 +272,7 @@ pub extern "C" fn nectarlink_note_first_frame() {
         // Printed as `[PERF] cold_start_first_frame_ms=<ms>`.
         tracing::info!(cold_start_first_frame_ms = started.elapsed().as_millis(), "[PERF]");
     }
+    updater::is_on_screen();
 }
 
 /// Whether a second copy should just exit: one started minimized with
@@ -293,6 +294,7 @@ static STARTED_MINIMIZED: AtomicBool = AtomicBool::new(false);
 /// a run, and only on such a start. Logged at info in debug and release
 /// builds, with nothing but the number.
 pub(crate) fn note_tray_ready() {
+    updater::is_on_screen();
     static NOTED: AtomicBool = AtomicBool::new(false);
     if STARTED_MINIMIZED.load(Ordering::Relaxed)
         && !NOTED.swap(true, Ordering::Relaxed)
@@ -579,6 +581,9 @@ fn main() -> ExitCode {
         }
     };
 
+    if options.data_dir.is_none() {
+        updater::starting(&data_dir);
+    }
     // Only the copy that runs marks the run: a second one would overwrite it.
     note_previous_run(&data_dir.join("diag"));
     // Before any window: toasts and the taskbar both go by this ID.
@@ -675,6 +680,7 @@ fn main() -> ExitCode {
     // paired phone needs the beacon, and what it carries.
     core_host::spawn(async {
         if let Some(node) = core_host::wait_for_node().await {
+            updater::core_is_up();
             platform::ble_beacon::start(node.clone());
             platform::bluetooth_link::start(node);
         }

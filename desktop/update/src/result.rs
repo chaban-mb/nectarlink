@@ -44,6 +44,10 @@ pub enum Outcome {
     Trial,
     /// Nobody tried it: no copy of the app was there to.
     NoAnswer,
+    /// The new version never ran properly, so the one before (`from`) is back.
+    WentBack,
+    /// The user went back to the one before (`from`).
+    TakenBack,
     /// Setup stopped for a reason of its own, or a newer version wrote one this doesn't know.
     #[serde(other)]
     Other,

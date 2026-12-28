@@ -60,6 +60,7 @@ fn feed9() -> feed::Feed {
                 size: 1,
             })
             .collect(),
+        oldest_ok: None,
     }
 }
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional permission: LICENSES/APP-STORE-EXCEPTION.md
-
 //! The installer, from the app's download or our own, checked and held until it ran.
 
 use std::path::{Path, PathBuf};

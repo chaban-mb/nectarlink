@@ -95,12 +95,14 @@ function RunningApp { Get-Process -Name 'nectarlink-desktop' -ErrorAction Silent
 # screen may keep an old DLL, set aside, until the next restart.
 function InstalledFiles {
     @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force |
-        Where-Object { $_.Name -notin 'update.log', 'update-result.json', 'sparse-package.log' -and $_.Name -notlike '*.dll.*.old' } |
+        Where-Object { $_.Name -notin 'update.log', 'update-result.json', 'sparse-package.log' -and $_.Name -notlike '*.dll.*.old' -and
+            # The version before is kept, and the updater takes over once the new version ran well.
+            $_.FullName -notlike "$dir\previous*" -and $_.FullName -notlike "$dir\updater\*" } |
         ForEach-Object { "$($_.FullName.Substring($dir.Length + 1)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } | Sort-Object)
 }
 function UpdateLeftovers {
     @(Get-ChildItem -LiteralPath $dir -Force |
-        Where-Object { $_.Name -in 'new', 'new.version', 'previous', 'update.busy', 'finish-update.cmd' -or ($_.Name -like '*.old' -and $_.Name -notlike '*.dll.*.old') } |
+        Where-Object { $_.Name -in 'new', 'new.version', 'undone', 'update.busy', 'finish-update.cmd' -or ($_.Name -like '*.old' -and $_.Name -notlike '*.dll.*.old') } |
         ForEach-Object Name) +
         @(Get-ScheduledTask -TaskName 'Nectarlink Finish Update' -ErrorAction SilentlyContinue | ForEach-Object TaskName) +
         @(if ((Get-ItemProperty 'HKLM:\Software\Nectarlink').PSObject.Properties['Updating']) { 'Updating' })

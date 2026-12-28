@@ -19,15 +19,18 @@ use crate::{
     download::download_verified,
     feed, installed,
     offer::{self, Update},
+    previous::{self, Why},
     result::{self, Outcome},
-    shared,
+    shared::{self, Ask},
+    swap::Swapped,
+    tasks,
     version::{self, Channel},
     win::{http, registry},
 };
 
 /// What the task runs.
 pub const SERVICE_ARG: &str = "--service";
-/// What the administrator prompt runs: `--elevated <channel>`.
+/// What the administrator prompt runs: `--elevated <channel>`, or with what [`Ask::GoBack`] says.
 pub const ELEVATED_ARG: &str = "--elevated";
 /// How the folders this downloads into start.
 const SERVICE_DIR_PREFIX: &str = "nectarlink-update-";
@@ -41,6 +44,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The task's job.
 pub fn run_task() -> ExitCode {
     let Some(install) = Install::here() else { return ExitCode::FAILURE };
+    let asked = shared::take_ask();
+    install.tidy();
+    match asked {
+        Some(Ask::RanWell(version)) => return install.ran_well(&version),
+        Some(Ask::GoBack(version, why)) => return install.go_back(&version, why),
+        Some(Ask::Tidy) => return ExitCode::SUCCESS,
+        None => {}
+    }
     if let Some(why) = shared::machine_auto().refusal() {
         install.log(why);
         // The app that asked waits to hear.
@@ -53,6 +64,14 @@ pub fn run_task() -> ExitCode {
 /// The same after the administrator prompt, on the channel the user follows.
 pub fn run_elevated(channel: &str) -> ExitCode {
     Install::here().map_or(ExitCode::FAILURE, |install| install.latest(Channel::parse(channel)))
+}
+
+/// Going back after the administrator prompt, where there's no task.
+pub fn run_elevated_ask(what: &str, version: &str) -> ExitCode {
+    match (Install::here(), Ask::parse(&format!("{what} {version}"))) {
+        (Some(install), Some(Ask::GoBack(version, why))) => install.go_back(&version, why),
+        _ => ExitCode::FAILURE,
+    }
 }
 
 /// The installation this program belongs to.
@@ -92,9 +111,61 @@ impl Install {
         ExitCode::FAILURE
     }
 
+    /// Removes the version before once it was kept long enough, and the task that watches when
+    /// there's nothing left to watch.
+    fn tidy(&self) {
+        if previous::read().is_none_or(|previous| previous.ran_well) && tasks::exists(tasks::WATCH) {
+            tasks::remove(tasks::WATCH);
+        }
+        if previous::read().is_some_and(|previous| previous.until <= previous::unix_now()) {
+            self.log("the version before was kept long enough");
+            installed::forget_previous(&self.dir);
+        }
+    }
+
+    /// The installed version ran properly: nothing goes back by itself any more, and the updater
+    /// that came with it takes over. Any user can say so; at worst **Go back** has to be clicked.
+    fn ran_well(&self, version: &str) -> ExitCode {
+        if version != self.version || previous::note_ran_well().is_err() {
+            return ExitCode::FAILURE;
+        }
+        tasks::remove(tasks::WATCH);
+        if installed::take_over(&self.dir, true) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    }
+
+    /// Goes back to `version`, if it's the one that's kept and that's still allowed.
+    fn go_back(&self, version: &str, why: Why) -> ExitCode {
+        // Offline, what the feeds said before counts.
+        let heard = [Channel::Stable, Channel::Nightly]
+            .into_iter()
+            .filter_map(|channel| fetch(channel).ok().flatten()?.oldest_ok)
+            .fold(None, |oldest, heard| previous::newest(oldest, Some(heard)));
+        let oldest_ok = previous::oldest_ok(heard);
+        let kept = previous::read();
+        let now = previous::unix_now();
+        if let Err(no) = previous::may_go_back(version, why, kept.as_ref(), now, oldest_ok.as_deref()) {
+            self.log(&format!("not going back to {version}: {no}"));
+            self.note("", Outcome::Refused);
+            return ExitCode::FAILURE;
+        }
+        self.log(&format!("going back to {version}"));
+        match installed::go_back(&self.dir, version, why) {
+            Ok(Swapped::Done) => {
+                self.log(&format!("{version} is back"));
+                ExitCode::SUCCESS
+            }
+            Ok(_) => self.stopped("", Outcome::InUse, "some files were in use"),
+            Err(e) => self.stopped("", Outcome::Other, &format!("couldn't go back: {e}")),
+        }
+    }
+
     fn latest(&self, channel: Option<Channel>) -> ExitCode {
         let channel = channel.unwrap_or_else(|| version::channel_of(&self.version));
-        let fetch = |channel| feed::fetch(channel, None, &http::get_fresh);
+        let fetch = |channel| {
+            let found = fetch(channel)?;
+            previous::oldest_ok(found.as_ref().and_then(|found| found.oldest_ok.clone()));
+            Ok(found)
+        };
         let update = match offer::latest_for(channel, &self.version, offer::install_suffixes(), fetch) {
             Ok(Some(update)) => update,
             Ok(None) => {
@@ -105,6 +176,9 @@ impl Install {
             Err(e) => return self.stopped("", Outcome::Check, &format!("couldn't check: {e}")),
         };
         let to = &update.version;
+        if previous::bad_version().as_ref() == Some(to) {
+            return self.stopped(to, Outcome::Refused, "this PC went back from it; waiting for a newer one");
+        }
         if let Err(why) =
             offer::service_accepts_for(&update, channel, &self.version, offer::install_suffixes())
         {
@@ -193,6 +267,17 @@ impl Install {
         }
         Err(Outcome::NoAnswer)
     }
+}
+
+#[cfg(not(feature = "test-feed"))]
+fn fetch(channel: Channel) -> Result<Option<feed::Feed>, String> {
+    feed::fetch(channel, None, &http::get_fresh)
+}
+
+#[cfg(feature = "test-feed")]
+fn fetch(channel: Channel) -> Result<Option<feed::Feed>, String> {
+    let Some(text) = crate::test_feed::read(channel.as_str())? else { return Ok(None) };
+    feed::checked(&text, channel).map(Some)
 }
 
 /// Runs setup silently and waits for its exit code. Not from the install folder: setup can't put a

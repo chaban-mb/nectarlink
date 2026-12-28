@@ -53,6 +53,7 @@ pub fn start() {
                 check_now(false);
             }
             crate::bridge::report::follow_up();
+            tidy();
             // While an update waits to install itself, look for a quiet moment.
             let next_check = checked + check_every();
             while let Some(left) = next_check.checked_duration_since(Instant::now()) {

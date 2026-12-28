@@ -16,6 +16,12 @@ QtObject {
     property string updateStatus: ""
     property string updateVersion: ""
     property string lastUpdate: ""
+    property string goBackTo: ""
+    property double goBackUntil: 0
+    property int goBackCalls: 0
+    function askAboutGoingBack() { goBackAsked("everything") }
+    signal goBackAsked(string keeps)
+    function goBack() { goBackCalls++ }
     // How many times each was asked for.
     property int checkForUpdatesCalls: 0
     property int installUpdateCalls: 0

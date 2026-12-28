@@ -29,6 +29,8 @@ fn code(outcome: Outcome) -> Code {
         Outcome::Unpack => Code::Unpack,
         Outcome::Trial => Code::Trial,
         Outcome::NoAnswer => Code::NoAnswer,
+        Outcome::WentBack => Code::WentBack,
+        Outcome::TakenBack => Code::TakenBack,
         Outcome::Other => Code::Other,
     }
 }
@@ -42,6 +44,8 @@ pub(super) fn reason(outcome: Outcome) -> String {
         Outcome::NoSpace => tr!("Updater", "There wasn't enough free space on your drive."),
         Outcome::InUse => tr!("Updater", "Another program was using NectarLink's files."),
         Outcome::Trial => tr!("Updater", "The new version didn't run on this PC."),
+        Outcome::WentBack => tr!("Updater", "It didn't start on this PC, so the version before is back."),
+        Outcome::TakenBack => tr!("Updater", "You went back to the version before."),
         Outcome::Installing
         | Outcome::Unpacking
         | Outcome::Unpacked

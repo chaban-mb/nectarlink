@@ -8,6 +8,10 @@ change things that need a step from you, and its notes say so.
 
 ### New
 
+- **A new version that doesn't run on your PC goes back by itself.** On Windows, NectarLink keeps the version
+  before for 14 days. If the new one fails to start three times, the one before comes back and says so, and
+  only a newer version is offered. **Settings › Updates › Go back** does it whenever you want, and says first
+  what it leaves out. The kept version takes about as much space again, 180 MB.
 - **See how the last update went** in **Settings › Updates** on the PC: the version and the day, or why it
   didn't install. A problem report says it too.
 

@@ -70,6 +70,10 @@ pub struct Feed {
     pub published: Option<String>,
     pub notes: String,
     pub files: Vec<FeedFile>,
+    /// The oldest version that may still run, when an older one has a hole that was fixed since:
+    /// a PC doesn't go back below it. Feeds before 0.1.9 have none.
+    #[serde(default)]
+    pub oldest_ok: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -120,6 +124,7 @@ fn validated(mut feed: Feed, channel: Channel) -> Result<Feed, String> {
     if !feed.notes.starts_with(NOTES) {
         feed.notes = format!("{NOTES}releases");
     }
+    feed.oldest_ok = feed.oldest_ok.filter(|v| v.len() <= 64 && version::compare(v, "0.0.0").is_some());
     feed.name = feed.name.filter(|n| n.len() <= 64 && !n.chars().any(char::is_control));
     feed.files.retain(|f| {
         is_plain_name(&f.name)
@@ -138,8 +143,12 @@ fn validated(mut feed: Feed, channel: Channel) -> Result<Feed, String> {
 /// with its stamp.
 fn read_signed(body: &[u8], channel: Channel, keys: &[PublicKeys<'_>]) -> Result<(Feed, Stamp), String> {
     let text = signature::open_with(body, keys).map_err(|e| format!("feed: {e}"))?;
-    let feed: Feed = serde_json::from_str(&text).map_err(|e| format!("feed: {e}"))?;
-    Ok((validated(feed, channel)?, Stamp::of(&text)))
+    Ok((checked(&text, channel)?, Stamp::of(&text)))
+}
+
+/// The feed in `text`, whose signature holds, as far as its content passes.
+pub(crate) fn checked(text: &str, channel: Channel) -> Result<Feed, String> {
+    validated(serde_json::from_str(text).map_err(|e| format!("feed: {e}"))?, channel)
 }
 
 fn unix_now() -> u64 {
@@ -260,6 +269,7 @@ mod tests {
                 sha256: "A".repeat(64),
                 size: 1,
             }],
+            oldest_ok: Some("0.1.4".into()),
         }
     }
 
@@ -269,6 +279,19 @@ mod tests {
         assert_eq!(checked.files.len(), 1);
         assert_eq!(checked.files[0].sha256, "a".repeat(64));
         assert_eq!(checked.name.as_deref(), Some("Amber Clover"));
+    }
+
+    #[test]
+    fn the_oldest_version_allowed_is_a_version_or_nothing() {
+        let checked = |oldest: &str| {
+            let mut feed = feed("stable", "0.1.5");
+            feed.oldest_ok = Some(oldest.into());
+            validated(feed, Channel::Stable).unwrap().oldest_ok
+        };
+        assert_eq!(checked("0.1.4").as_deref(), Some("0.1.4"));
+        assert_eq!(checked("everything"), None);
+        let plain = r#"{"schema":1,"channel":"stable","version":"0.1.7","notes":"","files":[]}"#;
+        assert_eq!(serde_json::from_str::<Feed>(plain).unwrap().oldest_ok, None);
     }
 
     #[test]

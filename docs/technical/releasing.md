@@ -277,7 +277,21 @@ Signing. Either plugs in after `package.ps1` builds the installer, before
   Android 12 and later skip the confirmation once NectarLink installed the
   running version itself; the first update after a manual install asks once.
 
+**Going back.** `.github/scripts/oldest-ok.txt` is the oldest version a PC may go back
+to; it goes into every feed as `oldest_ok`. Raise it to the fixed version when a release closes a security
+hole. A PC never takes a lower one again. What setup changes besides the files (folder rights, tasks, the
+registry) isn't undone when a PC goes back, so it has to stay readable by the version before.
+
+**The updater itself** goes into use last: setup puts a new one beside the old one, and the task points to it
+once the new version ran properly. Its file name has a hash of what's in it. Antivirus programs and Smart App
+Control judge an unsigned program by its reputation, so the fewer different updaters there are, the better:
+its version number is its own and nothing from the app's goes into it.
+
 ## Testing an update before publishing
+
+`.github/workflows/updater.yml` (started by hand) runs whole updates on Windows with builds that crash, hang,
+miss a DLL or can't use the data, cuts the swap and the way back off at every step, and checks what the task
+refuses.
 
 Updaters only look at the latest published release, so test with two
 versions on a test PC and phone: install version N from its draft's files,

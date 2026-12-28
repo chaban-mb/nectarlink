@@ -76,7 +76,7 @@ impl Opener {
 /// Starts the updater as this user, to open the app again once the update is over and this copy
 /// has quit.
 #[cfg(windows)]
-fn open_again(shown: bool) -> Result<Opener, String> {
+pub(super) fn open_again(shown: bool) -> Result<Opener, String> {
     use nectarlink_update::open::{OPEN_ARG, SHOWN_ARG};
     let mut cmd = std::process::Command::new(updater_exe()?);
     cmd.args([OPEN_ARG, &std::process::id().to_string()]).args(shown.then_some(SHOWN_ARG));

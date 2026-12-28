@@ -30,6 +30,8 @@
 //! Setup replaces the running app, so once the new version is ready the app
 //! leaves the updater waiting as the user and quits; it opens the new version
 //! once setup is done, or the old one again if the update didn't go through.
+//! The updater keeps the version before and watches the new one until it ran
+//! properly once; if it never does, it goes back by itself ([`back`]).
 //! How an update ended is in a file only administrators can write
 //! ([`result`]). Each try is written down first ([`attempt`]), so an update
 //! the task can't install is tried less and less often, and "Update" then
@@ -154,10 +156,18 @@ fn latest() -> Result<Option<Update>, String> {
         }
         Ok(found)
     };
-    nectarlink_update::offer::latest_for(channel(), env!("CARGO_PKG_VERSION"), install_suffixes(), fetch)
+    let found = nectarlink_update::offer::latest_for(
+        channel(),
+        env!("CARGO_PKG_VERSION"),
+        install_suffixes(),
+        fetch,
+    )?;
+    // Only a newer one than the version this PC went back from.
+    Ok(found.filter(|update| went_back_from().as_ref() != Some(&update.version)))
 }
 
 mod attempt;
+mod back;
 mod channel;
 mod download;
 mod handover;
@@ -178,6 +188,7 @@ use nectarlink_update::{
     shared::{machine_auto, read_service_channel},
 };
 
+pub use back::*;
 pub use channel::*;
 pub use download::*;
 pub use handover::*;

@@ -80,6 +80,24 @@ SettingsSection {
                         : qsTranslate("SettingsPage", "%1, installed on %2").arg(lastUpdate.version).arg(when)
                 }
             }
+            Divider { width: parent.width; visible: goBackRow.visible }
+            ListRow {
+                id: goBackRow
+                width: parent.width
+                visible: Updater.goBackTo.length > 0
+                iconPath: StrokeIcons.history
+                title: qsTranslate("SettingsPage", "Go back to %1").arg(Updater.goBackTo)
+                description: qsTranslate("SettingsPage", "If this version causes trouble. Until %1.")
+                    .arg(new Date(Updater.goBackUntil * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+                Button {
+                    objectName: "goBackButton"
+                    text: qsTranslate("SettingsPage", "Go back")
+                    variant: "tonal"
+                    size: "sm"
+                    enabled: !Updater.updateBusy
+                    onClicked: Updater.askAboutGoingBack()
+                }
+            }
             Divider { width: parent.width }
             ListRow {
                 width: parent.width

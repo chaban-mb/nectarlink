@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional permission: LICENSES/APP-STORE-EXCEPTION.md
-//! Opening the app again after an update, as the user: the app starts this and quits, and setup
-//! doesn't know which accounts had it open.
+//! Opening the app again after an update, as the user, and watching a new version from then on
+//! ([`crate::watch`]). The app starts this and quits: setup doesn't know which accounts had it open.
 
 use std::{
     path::Path,
@@ -36,10 +36,7 @@ pub fn run(app: u32, shown: bool) -> ExitCode {
     let Some(dir) = installed::own_folder() else { return ExitCode::FAILURE };
     wait_for_the_update(&dir);
     wait_for_the_app(app);
-    match app_in(&dir, shown).spawn() {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
-    }
+    crate::watch::open_and_watch(&dir, shown)
 }
 
 /// Until the updater or setup says how it ended.
@@ -67,7 +64,7 @@ fn wait_for_the_app(pid: u32) {
 }
 
 /// The app in `dir`, to be started.
-fn app_in(dir: &Path, shown: bool) -> Command {
+pub(crate) fn app_in(dir: &Path, shown: bool) -> Command {
     let mut cmd = Command::new(dir.join(APP_EXE));
     if !shown {
         cmd.arg("--minimized");

@@ -207,7 +207,9 @@ The database holds your paired devices, their switches and the Timeline. If a po
 
 An update can change the database so that older versions can't use it. The PC app keeps a copy from before the last such update for 30 days, without the chats from your phone's apps. It's removed earlier when you unpair a device or use **Clear everything**.
 
-**From 0.1.9 on** there's nothing to do by hand: install the older version. If it can use the newer database, it does, and nothing is lost. Otherwise it goes back to its copy and says so. What changed since the update isn't there then, and what was waiting to be sent is paused under **Waiting to send**, so nothing goes out twice. A device you unpaired and a switch you turned off since stay that way. The newer database stays in the data folder for 30 days as `nectarlink.db.newer-<number>`.
+**On Windows, for 14 days after an update**, use **Settings › Updates › Go back**. A new version that fails to start three times goes back by itself. Both work from the first update after 0.1.9.
+
+**From 0.1.9 on** there's nothing to do by hand otherwise: install the older version. If it can use the newer database, it does, and nothing is lost. Otherwise it goes back to its copy and says so. What changed since the update isn't there then, and what was waiting to be sent is paused under **Waiting to send**, so nothing goes out twice. A device you unpaired and a switch you turned off since stay that way. The newer database stays in the data folder for 30 days as `nectarlink.db.newer-<number>`.
 
 **To 0.1.8 or 0.1.7**, by hand:
 

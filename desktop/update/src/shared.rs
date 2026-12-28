@@ -9,8 +9,11 @@ use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
 
-use crate::download::{is_plain_file, open_staged};
-use crate::version::Channel;
+use crate::{
+    download::{is_plain_file, open_staged},
+    previous::Why,
+    version::Channel,
+};
 
 /// Where the app leaves a downloaded installer for the task:
 /// `%ProgramData%\Nectarlink\updates`. Anyone may write here; the task only
@@ -129,6 +132,68 @@ pub fn read_trial_answer(answer: &str, version: &str) -> Option<bool> {
         ("no", about) if about == version => Some(false),
         _ => None,
     }
+}
+
+/// What the app and the watching updater want from the update task, besides installing the latest
+/// release, which it does when nobody asks for anything. The task checks each against what only
+/// administrators can change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// This version ran properly.
+    RanWell(String),
+    /// To go back to this version.
+    GoBack(String, Why),
+    /// To remove the version that was kept long enough.
+    Tidy,
+}
+
+impl std::fmt::Display for Ask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ask::RanWell(version) => write!(f, "ran-well {version}"),
+            Ask::GoBack(version, Why::Asked) => write!(f, "back {version}"),
+            Ask::GoBack(version, Why::ItFailed) => write!(f, "failed {version}"),
+            Ask::Tidy => f.write_str("tidy"),
+        }
+    }
+}
+
+impl Ask {
+    pub fn parse(text: &str) -> Option<Ask> {
+        let text = text.trim();
+        if text == "tidy" {
+            return Some(Ask::Tidy);
+        }
+        let (what, version) = text.split_once(' ')?;
+        crate::version::compare(version, version)?;
+        let version = version.to_owned();
+        match what {
+            "ran-well" => Some(Ask::RanWell(version)),
+            "back" => Some(Ask::GoBack(version, Why::Asked)),
+            "failed" => Some(Ask::GoBack(version, Why::ItFailed)),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn ask_file() -> PathBuf {
+    staging_dir().with_file_name("update-ask")
+}
+
+/// Leaves what's wanted for the task, which is started next.
+#[cfg(windows)]
+pub fn ask(what: &Ask) -> std::io::Result<()> {
+    std::fs::write(ask_file(), what.to_string())
+}
+
+/// What was asked, once.
+#[cfg(windows)]
+pub fn take_ask() -> Option<Ask> {
+    let file = ask_file();
+    let asked = read_small_file(&file).and_then(|text| Ask::parse(&text));
+    let _ = std::fs::remove_file(file);
+    asked
 }
 
 /// A short regular file's text: never through a link, and never more than a

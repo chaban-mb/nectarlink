@@ -5,6 +5,7 @@
 //! Registered with schtasks from a definition rather than PowerShell, which security software
 //! can hold up without a word, leaving setup stuck.
 
+#[cfg(any(windows, test))]
 use std::path::Path;
 
 /// The task any signed-in user may start. It installs a newer release.
@@ -13,25 +14,52 @@ pub const UPDATE: &str = "Nectarlink Update";
 /// that was shut down with fast startup isn't a start). It's there only while files are swapped.
 pub const FINISH: &str = "Nectarlink Finish Update";
 
+/// The task that watches a new version after a sign-in ([`crate::watch`]). It's there only until
+/// that ran properly once.
+pub const WATCH: &str = "Nectarlink Watch Update";
+
 /// SYSTEM and administrators may change it, signed-in users may read and start it.
+#[cfg(any(windows, test))]
 const USERS_MAY_START: &str = "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)";
+#[cfg(any(windows, test))]
 const ADMINS_ONLY: &str = "D:(A;;FA;;;SY)(A;;FA;;;BA)";
 
+#[cfg(any(windows, test))]
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The definition of the task `name`, which runs `updater` with `argument` as SYSTEM.
+/// The definition of the task `name`, which runs `updater` with `argument`.
+#[cfg(any(windows, test))]
 fn definition(name: &str, updater: &Path, argument: &str) -> String {
-    let (description, security, triggers, limit) = if name == UPDATE {
-        ("Installs new versions of NectarLink from its GitHub releases.", USERS_MAY_START, "", "PT45M")
-    } else {
-        (
+    // As SYSTEM, or as whoever signs in, with the rights their programs have, one for each.
+    const SYSTEM: &str = "<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>";
+    const EACH_USER: &str = "<GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel>";
+    let (description, security, triggers, limit, runs_as, more) = match name {
+        UPDATE => (
+            "Installs new versions of NectarLink from its GitHub releases.",
+            USERS_MAY_START,
+            "",
+            "PT45M",
+            SYSTEM,
+            "IgnoreNew",
+        ),
+        WATCH => (
+            "Goes back to the version of NectarLink before, if a new one doesn't run.",
+            USERS_MAY_START,
+            "  <Triggers><LogonTrigger/></Triggers>\r\n",
+            "PT1H",
+            EACH_USER,
+            "Parallel",
+        ),
+        _ => (
             "Finishes an update of NectarLink that was cut off.",
             ADMINS_ONLY,
             "  <Triggers><BootTrigger/><LogonTrigger/></Triggers>\r\n",
             "PT5M",
-        )
+            SYSTEM,
+            "IgnoreNew",
+        ),
     };
     let command = escaped(&updater.to_string_lossy());
     format!(
@@ -43,10 +71,10 @@ fn definition(name: &str, updater: &Path, argument: &str) -> String {
          \x20 </RegistrationInfo>\r\n\
          {triggers}\
          \x20 <Principals>\r\n\
-         \x20   <Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>\r\n\
+         \x20   <Principal id=\"Author\">{runs_as}</Principal>\r\n\
          \x20 </Principals>\r\n\
          \x20 <Settings>\r\n\
-         \x20   <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n\
+         \x20   <MultipleInstancesPolicy>{more}</MultipleInstancesPolicy>\r\n\
          \x20   <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n\
          \x20   <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n\
          \x20   <AllowStartOnDemand>true</AllowStartOnDemand>\r\n\
@@ -61,6 +89,7 @@ fn definition(name: &str, updater: &Path, argument: &str) -> String {
 }
 
 /// As a UTF-16 file with its mark, which schtasks wants.
+#[cfg(any(windows, test))]
 fn as_utf16(text: &str) -> Vec<u8> {
     std::iter::once(0xFEFF).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
 }
@@ -131,6 +160,10 @@ mod tests {
         let finish = definition(FINISH, updater, "--finish");
         assert!(finish.contains(ADMINS_ONLY) && !finish.contains(";AU)"));
         assert!(finish.contains("<BootTrigger/><LogonTrigger/>"));
+        // Never with more rights than the user who signs in.
+        let watch = definition(WATCH, updater, "--watch");
+        assert!(watch.contains("<LogonTrigger/>") && !watch.contains("BootTrigger"));
+        assert!(watch.contains("LeastPrivilege") && !watch.contains("S-1-5-18"));
         for task in [update, finish] {
             assert!(task.contains("<UserId>S-1-5-18</UserId>") && task.ends_with("</Task>\r\n"));
             assert_eq!(as_utf16(&task)[..4], [0xFF, 0xFE, b'<', 0]);

@@ -33,6 +33,7 @@ fn feed9() -> feed::Feed {
                 size: 1,
             })
             .collect(),
+        oldest_ok: None,
     }
 }
 
@@ -293,5 +294,21 @@ fn an_answer_about_a_trial_counts_only_for_its_version() {
     assert_eq!(read_trial_answer(&trial_answer("0.2.0", false), "0.2.0"), Some(false));
     for other in ["ok 0.1.9", "ok 0.2.0 x", "ok", "", "OK 0.2.0", "yes 0.2.0"] {
         assert_eq!(read_trial_answer(other, "0.2.0"), None, "{other}");
+    }
+}
+
+#[test]
+fn what_is_asked_of_the_task_is_read_back_and_nothing_else_is() {
+    use crate::previous::Why;
+    for ask in [
+        Ask::RanWell("0.1.10-nightly.3".into()),
+        Ask::GoBack("0.1.9".into(), Why::Asked),
+        Ask::GoBack("0.1.9".into(), Why::ItFailed),
+        Ask::Tidy,
+    ] {
+        assert_eq!(Ask::parse(&format!("{ask}\r\n")), Some(ask));
+    }
+    for other in ["", "back", "back ", "back latest", "install 0.1.9", "back 0.1.9 now", r"back ..\..\x"] {
+        assert_eq!(Ask::parse(other), None, "{other}");
     }
 }

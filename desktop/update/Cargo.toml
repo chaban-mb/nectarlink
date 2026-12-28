@@ -14,6 +14,12 @@ publish = false
 name = "nectarlink-updater"
 path = "src/main.rs"
 
+[features]
+# Only for .github/workflows/updater.yml, never in a build anyone gets: reads the feed and its key
+# from a folder instead of GitHub, watches a new version for seconds instead of minutes, and can
+# stop in the middle of swapping files. scripts/check-no-test-feed.py checks releases for it.
+test-feed = []
+
 [dependencies]
 nectarlink-feed-signature.workspace = true
 serde.workspace = true
@@ -33,6 +39,7 @@ windows = { workspace = true, features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",

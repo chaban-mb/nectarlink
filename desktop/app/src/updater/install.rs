@@ -169,7 +169,7 @@ pub fn note_running_version(data_dir: &Path) -> Option<String> {
     attempt::settle(data_dir, current);
     let previous = previous.filter(|p| is_newer(current, p));
     if previous.is_some() {
-        result::count(Outcome::Worked);
+        note_updated();
     } else if let Some(failed) = attempt::newly_failed(data_dir, result::last().as_ref()) {
         result::count(failed);
     }
@@ -216,6 +216,9 @@ pub(super) enum Stopped {
 /// install. Said once for each version.
 pub fn announce_update_failed(shown: bool) {
     tracing::warn!("the update didn't install");
+    if tell_if_back(&core_host::host().data_dir, shown) {
+        return;
+    }
     if !attempt::should_tell(&core_host::host().data_dir) {
         return;
     }
@@ -245,7 +248,7 @@ pub(super) fn stopped_text(why: Option<Stopped>) -> String {
     }
 }
 
-fn after_start(shown: bool, title: String, body: String) {
+pub(super) fn after_start(shown: bool, title: String, body: String) {
     nectarlink_core::threads::spawn("update-said", move || {
         // Once the window exists.
         std::thread::sleep(Duration::from_millis(1500));

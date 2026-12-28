@@ -19,6 +19,7 @@ pub mod admin_folder;
 pub mod elevated;
 pub mod http;
 pub mod permissions;
+pub mod process;
 pub mod registry;
 pub mod update_off;
 

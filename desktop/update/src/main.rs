@@ -9,12 +9,13 @@
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
 
-    use nectarlink_update::{installed, open, service, win::update_off};
+    use nectarlink_update::{installed, open, service, watch, win::update_off};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [service::SERVICE_ARG] => service::run_task(),
+        [service::ELEVATED_ARG, what, version] => service::run_elevated_ask(what, version),
         [service::ELEVATED_ARG, channel] => service::run_elevated(channel),
         [installed::FINISH_ARG] => installed::finish_here(),
         [installed::FINISH_ARG, "--dir", dir] => installed::finish(dir.as_ref()),
@@ -26,6 +27,7 @@ fn main() -> std::process::ExitCode {
         }
         [open::OPEN_ARG, pid] => open::run(pid.parse().unwrap_or(0), false),
         [open::OPEN_ARG, pid, open::SHOWN_ARG] => open::run(pid.parse().unwrap_or(0), true),
+        [watch::WATCH_ARG] => watch::run_at_sign_in(),
         [update_off::SET_UP_ARG] => match update_off::set_up() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
