@@ -9,6 +9,8 @@ name: Updater
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/updater-trial-2]
 
 permissions:
   contents: read
