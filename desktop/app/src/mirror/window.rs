@@ -247,17 +247,18 @@ pub(super) fn resize_target(
         return (w, h, None);
     }
     let scale = if scale.is_finite() && scale > 0.0 { scale.clamp(0.5, 8.0) } else { 1.0 };
+    let render_scale = scale.max(2.0);
     let zoom_range = nectarlink_core::MirrorResize::ZOOM;
     let zoom = zoom.clamp(*zoom_range.start(), *zoom_range.end());
     let max_size = max_size.clamp(240, 4096);
-    let raw_w = f64::from(width) * scale;
-    let raw_h = f64::from(height) * scale;
+    let raw_w = f64::from(width) * render_scale;
+    let raw_h = f64::from(height) * render_scale;
     let longest = raw_w.max(raw_h);
     let cap_ratio = if longest > f64::from(max_size) { f64::from(max_size) / longest } else { 1.0 };
     let w = ((raw_w * cap_ratio).round() as u32 & !1).clamp(240, 4096);
     let h = ((raw_h * cap_ratio).round() as u32 & !1).clamp(240, 4096);
     let dpi_range = nectarlink_core::MirrorResize::DPI;
-    let dpi = (BASE_DPI * scale * (f64::from(zoom) / 100.0) * cap_ratio)
+    let dpi = (BASE_DPI * render_scale * (f64::from(zoom) / 100.0) * cap_ratio)
         .round()
         .clamp(f64::from(*dpi_range.start()), f64::from(*dpi_range.end())) as u32;
     (w, h, Some(dpi))
