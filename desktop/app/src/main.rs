@@ -154,6 +154,7 @@ mod stored_data;
 pub(crate) use nectarlink_desktop_logic::switch_worker;
 mod texts_backup;
 mod transfers;
+mod trial;
 // The macOS menu bar item doesn't use it (yet).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod tray_clicks;
@@ -415,7 +416,7 @@ fn main() -> ExitCode {
         return updater::run_service();
     }
     if let Some(channel) = &options.update_elevated {
-        return updater::run_elevated(Some(channel.as_str()), options.open_after);
+        return updater::run_elevated(Some(channel.as_str()));
     }
     #[cfg(windows)]
     if options.set_up_update_choices {
@@ -464,9 +465,9 @@ fn main() -> ExitCode {
             }
         };
     }
-    // The check starts the whole app, so never on the user's own data.
-    if options.ui_check && options.data_dir.is_none() {
-        eprintln!("nectarlink: --ui-check needs --data-dir");
+    // The check starts the whole app, so never on the user's own data. Nor the trial, which upgrades it.
+    if (options.ui_check || options.trial) && options.data_dir.is_none() {
+        eprintln!("nectarlink: --ui-check and --trial need --data-dir");
         return ExitCode::FAILURE;
     }
     let data_dir = options.data_dir.clone().unwrap_or_else(default_data_dir);
@@ -500,6 +501,9 @@ fn main() -> ExitCode {
     // A thread Windows refused notes what the app held then (#1222).
     #[cfg(windows)]
     nectarlink_core::diag::crash::set_resource_probe(platform::resources::describe);
+    if options.trial {
+        return trial::run(&data_dir);
+    }
     // Home and the other phone pages only load with a paired phone, and a
     // page that fails to load must fail the check.
     if options.ui_check
@@ -1117,6 +1121,14 @@ mod tests {
         assert!(!opts.minimized);
         assert_eq!(opts.data_dir, Some(PathBuf::from(r"C:\Temp\nectarlink-test")));
         assert!(!parse_options_from(["--minimized"].into_iter().map(OsString::from)).ui_check);
+    }
+
+    #[test]
+    fn parse_options_recognizes_a_trial() {
+        let opts = parse_options_from(["--trial", "--data-dir", "t"].into_iter().map(OsString::from));
+        assert!(opts.trial && opts.share.is_none());
+        assert_eq!(opts.data_dir, Some(PathBuf::from("t")));
+        assert!(!parse_options_from(["--updated"].into_iter().map(OsString::from)).trial);
     }
 
     #[test]

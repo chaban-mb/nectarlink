@@ -111,6 +111,16 @@ pub(super) fn newly_failed(data_dir: &Path, last: Option<&result::Last>) -> Opti
     Some(outcome)
 }
 
+/// The attempt that was just made failed while the app went on: it's counted already.
+#[cfg(any(windows, test))]
+pub(super) fn note_counted(data_dir: &Path) {
+    if let Some(attempt) = read(data_dir)
+        && let Err(e) = write(data_dir, &Attempt { counted: attempt.count, ..attempt })
+    {
+        tracing::debug!(error = %e, "couldn't note that the failed update was counted");
+    }
+}
+
 /// Whether to say that the update didn't install: once for each version.
 pub(super) fn should_tell(data_dir: &Path) -> bool {
     let Some(attempt) = read(data_dir) else { return true };
@@ -186,6 +196,9 @@ mod tests {
         let now = last(Outcome::InUse, asked_at + 5);
         assert_eq!(newly_failed(dir.path(), Some(&now)), Some(Outcome::InUse));
         assert_eq!(newly_failed(dir.path(), Some(&now)), None);
+        note_asked(dir.path(), "0.2.0").unwrap();
+        note_counted(dir.path());
+        assert_eq!(newly_failed(dir.path(), Some(&now)), None, "counted when it failed");
         // A note from a version that didn't count yet.
         std::fs::write(dir.path().join(ATTEMPT_FILE), r#"{"version":"0.2.0","count":2,"at":5,"told":true}"#)
             .unwrap();

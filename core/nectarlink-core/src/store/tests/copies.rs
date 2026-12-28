@@ -513,3 +513,20 @@ fn going_back_can_be_cut_off() {
     assert!(Store::open(dir.path()).unwrap().is_paired(&PHONE).unwrap());
     assert!(path.exists() && !restored.exists() && aside.exists());
 }
+
+#[test]
+fn a_newer_version_can_try_itself_on_a_copy_of_a_database_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let trial = tempfile::tempdir().unwrap();
+    copy_database(dir.path(), trial.path()).unwrap();
+    assert!(!trial.path().join(FILE_NAME).exists(), "no data yet, nothing to copy");
+    from_0_1_7(dir.path());
+    let used = Connection::open(dir.path().join(FILE_NAME)).unwrap();
+    used.execute("UPDATE peers SET name = 'Still in the log'", []).unwrap();
+    copy_database(dir.path(), trial.path()).unwrap();
+    crate::upgrade_copy(trial.path()).unwrap();
+    assert_eq!(version_in(&trial.path().join(FILE_NAME)), MIGRATIONS.len());
+    let name = Store::open(trial.path()).unwrap().get_peer(&PHONE).unwrap().unwrap().info.name;
+    assert_eq!(name, "Still in the log");
+    assert_eq!(schema_of(&used).unwrap(), 12, "the one in use isn't touched");
+}

@@ -30,14 +30,15 @@ fn installer_stopped(before: &str) -> Option<Stopped> {
 /// in a folder this account can change could be swapped between being
 /// checked and being run, so it's checked and run only once elevated, from
 /// a copy only administrators can change. The download staged here is
-/// reused when it matches. Waits to hear how that went, so a failure there
-/// is said here.
+/// reused when it matches. As with the task, the new version is tried first,
+/// and a failure is said here.
 ///
 /// The installer then asks this copy to quit (`make_way`), and what's started
 /// here opens the new version: the installer may run in the administrator's
 /// account, and doesn't know this one.
 #[cfg(windows)]
 pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<(), String> {
+    use crate::platform::elevated;
     let failed = |e: String| {
         tracing::warn!(error = e, "update failed");
         result::count(Outcome::NotStarted);
@@ -45,51 +46,46 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
     };
     let exe = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
     let log_before = update_log();
-    let relauncher = spawn_relauncher(&exe, env!("CARGO_PKG_VERSION"), true, RELAUNCHER_READY)
-        .inspect_err(|e| tracing::warn!(error = e, "the installer has to open the new version"))
-        .ok();
-    let mut arguments = format!("{ELEVATED_ARG} {}", channel().as_str());
-    if relauncher.is_none() {
-        arguments = format!("{arguments} {OPEN_AFTER_ARG}");
-    }
-    let started = crate::platform::elevated::start(&exe, &arguments);
-    let code = started.as_ref().ok().map(|process| process.wait(ELEVATED_WAIT));
-    if matches!(code, Some(Some(0) | None)) {
-        std::thread::spawn(move || {
-            let why = installer_stopped(&log_before);
-            if let Some(relauncher) = relauncher {
-                relauncher.cancel();
-            }
-            tracing::warn!(?why, "the installer stopped before it closed this copy");
-            result::count(match why {
-                Some(Stopped::NoSpace) => Outcome::NoSpace,
-                Some(Stopped::InUse) => Outcome::InUse,
-                None => Outcome::Other,
-            });
-            crate::bridge::updater::installer_stopped(stopped_text(why));
-        });
-    } else if let Some(relauncher) = relauncher {
-        relauncher.cancel();
-    }
-    match started {
-        Ok(_) => match code.flatten() {
-            // Still going after all that time: it may yet install.
-            Some(0) | None => Ok(()),
-            Some(code) => {
-                let exit = ServiceExit::from_code(code);
-                let reason = exit.map_or("it stopped", ServiceExit::reason);
-                tracing::warn!(code, reason, "the elevated update didn't install");
-                result::count(exit.map_or(Outcome::Other, Outcome::from));
-                Err(tr!("Updater", "The update couldn't be started. Try again."))
-            }
-        },
-        Err(crate::platform::elevated::Error::Declined) => {
+    let before = result::last();
+    let process = match elevated::start(&exe, &format!("{ELEVATED_ARG} {}", channel().as_str())) {
+        Ok(process) => process,
+        Err(elevated::Error::Declined) => {
             // The user's own choice: not a failure to count.
             tracing::info!("the administrator prompt was declined");
-            Err(tr!("Updater", "The update couldn't be started. Try again."))
+            return Err(tr!("Updater", "The update couldn't be started. Try again."));
         }
-        Err(crate::platform::elevated::Error::Other(e)) => Err(failed(e)),
+        Err(elevated::Error::Other(e)) => return Err(failed(e)),
+    };
+    let ready = match trial::wait_and_try(before.as_ref(), || process.exit_code().is_some()) {
+        Ok(ready) => ready,
+        Err(outcome) => {
+            let reason = process.exit_code().and_then(ServiceExit::from_code).map(ServiceExit::reason);
+            tracing::warn!(?outcome, reason, "the elevated update didn't install");
+            result::count(outcome);
+            return Err(stopped_text(outcome.stopped()));
+        }
+    };
+    let relauncher = spawn_relauncher(&exe, env!("CARGO_PKG_VERSION"), true, RELAUNCHER_READY);
+    if let Some(version) = &ready {
+        trial::answer(version, relauncher.is_ok());
+        if let Err(e) = relauncher {
+            return Err(failed(e));
+        }
     }
+    std::thread::spawn(move || {
+        let why = installer_stopped(&log_before);
+        if let Ok(relauncher) = relauncher {
+            relauncher.cancel();
+        }
+        tracing::warn!(?why, "the installer stopped before it closed this copy");
+        result::count(match why {
+            Some(Stopped::NoSpace) => Outcome::NoSpace,
+            Some(Stopped::InUse) => Outcome::InUse,
+            Some(Stopped::Trial) | None => Outcome::Other,
+        });
+        crate::bridge::updater::installer_stopped(stopped_text(why));
+    });
+    Ok(())
 }
 
 /// Root-executed shell script that copies a user-staged `.deb` into a

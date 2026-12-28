@@ -80,15 +80,26 @@ pub fn install(progress: impl FnMut(u64, u64)) -> Result<(), String> {
     if hand_to_task(attempt::task_failed(), || task_registered() && task_may_install()) {
         match install_with_task(true) {
             Ok(()) => return Ok(()),
-            Err(e) => {
+            Err(NotInstalled::Task(e)) => {
                 tracing::warn!(error = e, "the update task didn't start; asking for permission instead")
             }
+            Err(NotInstalled::Update(outcome)) => return Err(stopped_text(outcome.stopped())),
         }
     }
     if !eligible(started, *revision(), channel(), &update) {
         return Err(no_update());
     }
     install_with_prompt(&update, &staged)
+}
+
+/// Why the update handed to the task isn't being installed, while this app goes on.
+#[derive(Debug)]
+pub(super) enum NotInstalled {
+    /// The task doesn't work here.
+    Task(String),
+    /// The task works, but the update didn't get as far as replacing this app.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Update(Outcome),
 }
 
 /// Whether "Update" goes through the task: not after it `failed`, whatever
@@ -197,6 +208,8 @@ pub fn announce_update(previous: String, shown: bool) {
 pub(super) enum Stopped {
     NoSpace,
     InUse,
+    /// The new version didn't run when it was tried.
+    Trial,
 }
 
 /// From the last line of `update.log`.
@@ -242,6 +255,10 @@ pub(super) fn stopped_text(why: Option<Stopped>) -> String {
         Some(Stopped::InUse) => tr!(
             "Updater",
             "Another program was using NectarLink's files. Restart your PC, then try again from Settings."
+        ),
+        Some(Stopped::Trial) => tr!(
+            "Updater",
+            "The new version doesn't run on this PC, so nothing was changed. The next one is tried again by itself."
         ),
         None => tr!("Updater", "NectarLink is still on the version you had. Try again from Settings."),
     }

@@ -3,32 +3,46 @@
 
 use super::*;
 
-/// Starts [`TASK`], and quits so the installer can replace this copy; a
-/// hidden relauncher opens the new version afterwards. `shown`: open its
-/// window again (the user asked for the update) rather than start in the tray.
+/// Starts [`TASK`], tries the new version once it's unpacked, and quits so the
+/// installer can replace this copy; a hidden relauncher opens the new version
+/// afterwards. `shown`: open its window again (the user asked for the update)
+/// rather than start in the tray. Blocks for as long as that takes; this app
+/// goes on meanwhile, and altogether when it returns an error.
 #[cfg(windows)]
-pub(super) fn install_with_task(shown: bool) -> Result<(), String> {
-    let windows = crate::platform::admin_folder::windows_dir().ok_or("Windows didn't say where it is")?;
-    let update = available().ok_or("no update")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+pub(super) fn install_with_task(shown: bool) -> Result<(), NotInstalled> {
+    let task = NotInstalled::Task;
+    let windows = crate::platform::admin_folder::windows_dir()
+        .ok_or_else(|| task("Windows didn't say where it is".into()))?;
+    let update = available().ok_or_else(|| task("no update".into()))?;
+    let data_dir = &core_host::host().data_dir;
     // Without a note of it, a task that can't install would be asked again
     // after every restart: only a click goes on then.
-    if let Err(e) = attempt::note_asked(&core_host::host().data_dir, &update.version)
+    if let Err(e) = attempt::note_asked(data_dir, &update.version)
         && !shown
     {
-        return Err(format!("couldn't note the attempt: {e}"));
+        return Err(task(format!("couldn't note the attempt: {e}")));
     }
-    let relauncher = spawn_relauncher(&exe, env!("CARGO_PKG_VERSION"), shown, RELAUNCHER_READY)?;
+    let before = result::last();
     let mut cmd = std::process::Command::new(windows.join(r"System32\schtasks.exe"));
     cmd.args(["/Run", "/TN", TASK]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let started = cmd
-        .status()
+    let status = cmd.status().map_err(|e| task(e.to_string()))?;
+    if !status.success() {
+        return Err(task(format!("schtasks /Run: {status}")));
+    }
+    let tried = trial::wait_and_try(before.as_ref(), || false).inspect_err(|outcome| {
+        tracing::warn!(?outcome, "the update stopped before it replaced anything");
+        result::count(*outcome);
+        attempt::note_counted(data_dir);
+    });
+    let ready = tried.map_err(NotInstalled::Update)?;
+    let relauncher = std::env::current_exe()
         .map_err(|e| e.to_string())
-        .and_then(|status| if status.success() { Ok(()) } else { Err(format!("schtasks /Run: {status}")) });
-    if let Err(e) = started {
-        relauncher.cancel();
-        return Err(e);
+        .and_then(|exe| spawn_relauncher(&exe, env!("CARGO_PKG_VERSION"), shown, RELAUNCHER_READY));
+    if let Some(version) = &ready {
+        // Nothing would open the app again: better no update.
+        trial::answer(version, relauncher.is_ok());
+        relauncher.map_err(task)?;
     }
     tracing::info!(version = update.version, "updating; quitting for the installer");
     quit_for_update();
@@ -60,8 +74,8 @@ pub(super) fn relaunch_version_allowed(version: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(super) fn install_with_task(_shown: bool) -> Result<(), String> {
-    Err(format!("{TASK} requires Windows"))
+pub(super) fn install_with_task(_shown: bool) -> Result<(), NotInstalled> {
+    Err(NotInstalled::Task(format!("{TASK} requires Windows")))
 }
 
 /// A hidden PowerShell that waits (up to 15 minutes, a prompt may be open for
@@ -256,26 +270,26 @@ pub fn run_service() -> ExitCode {
     };
     if let Some(why) = machine_auto().refusal() {
         log(why);
+        result::note("", Outcome::Refused);
         return ExitCode::SUCCESS;
     }
     if let Some(channel) = read_service_channel() {
         *CHANNEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(channel);
     }
-    install_latest(&log, false)
+    install_latest(&log)
 }
 
 /// After the administrator prompt, when there's no update task (Windows):
 /// does what the task does, on the channel the user follows. The app only asks; this copy of
 /// NectarLink, installed where only administrators can write, finds the
 /// release, and checks and runs a copy that only administrators can change.
-/// Then `open_after` says who opens the new version: the installer, or, the
-/// better way, what the app left waiting in its own account.
-pub fn run_elevated(channel: Option<&str>, open_after: bool) -> ExitCode {
+/// What the app left waiting in its own account opens the new version.
+pub fn run_elevated(channel: Option<&str>) -> ExitCode {
     if let Some(channel) = channel.and_then(Channel::parse) {
         *CHANNEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(channel);
     }
     let log = |message: &str| tracing::info!(step = %message, "update");
-    install_latest(&log, open_after)
+    install_latest(&log)
 }
 
 /// Where the update service or the elevated update stopped, as its exit
@@ -293,6 +307,8 @@ pub(super) enum ServiceExit {
     Download = 5,
     /// The installer didn't start.
     Start = 6,
+    /// The new version couldn't be unpacked, or didn't pass its trial. The result file says which.
+    NotReady = 7,
 }
 
 impl From<ServiceExit> for Outcome {
@@ -303,17 +319,19 @@ impl From<ServiceExit> for Outcome {
             ServiceExit::NoFolder => Outcome::NoFolder,
             ServiceExit::Download => Outcome::Download,
             ServiceExit::Start => Outcome::NotStarted,
+            ServiceExit::NotReady => Outcome::Trial,
         }
     }
 }
 
 impl ServiceExit {
-    const ALL: [ServiceExit; 5] = [
+    const ALL: [ServiceExit; 6] = [
         ServiceExit::Check,
         ServiceExit::Refused,
         ServiceExit::NoFolder,
         ServiceExit::Download,
         ServiceExit::Start,
+        ServiceExit::NotReady,
     ];
 
     pub(super) fn code(self) -> ExitCode {
@@ -334,14 +352,14 @@ impl ServiceExit {
             ServiceExit::NoFolder => "no folder only administrators can change for the download",
             ServiceExit::Download => "the installer couldn't be fetched, or didn't match",
             ServiceExit::Start => "the installer didn't start",
+            ServiceExit::NotReady => "the new version wasn't unpacked, or doesn't run here",
         }
     }
 }
 
 /// Installs the latest release if it's newer than this copy, from a copy in
-/// [`service_dir`] checked there; with `open_after`, the installer opens the
-/// new version (`/RUN`).
-fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
+/// [`service_dir`] checked there.
+fn install_latest(log: &dyn Fn(&str)) -> ExitCode {
     let stopped = |version: &str, exit: ServiceExit| {
         result::note(version, exit.into());
         exit.code()
@@ -350,6 +368,8 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
         Ok(Some(update)) => update,
         Ok(None) => {
             log("up to date");
+            // The app that asked, for an update it knew of, waits to hear.
+            result::note("", Outcome::Refused);
             return ExitCode::SUCCESS;
         }
         Err(e) => {
@@ -377,6 +397,11 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
         }
     };
     let path = &verified.path;
+    #[cfg(windows)]
+    if let Err(outcome) = unpack_and_try(path, &update.version, log) {
+        log(&format!("{} not installed: {outcome:?}", update.version));
+        return ServiceExit::NotReady.code();
+    }
     // Before setup runs, which goes on with it from here.
     result::note(&update.version, Outcome::Installing);
     // Not waited for: the installer replaces this program, which must not be running.
@@ -384,15 +409,11 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
     let spawned = {
         let mut cmd = std::process::Command::new(path);
         cmd.arg("/S");
-        if open_after {
-            cmd.arg("/RUN");
-        }
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
         cmd.spawn()
     };
     #[cfg(not(windows))]
     let spawned = {
-        let _ = open_after;
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         if name.ends_with(".deb") {
             std::process::Command::new("sh")
@@ -442,6 +463,45 @@ fn install_latest(log: &dyn Fn(&str), open_after: bool) -> ExitCode {
     // Held until the installer has started (see `Verified`).
     drop(verified);
     exit
+}
+
+/// What setup says when it can't unpack beside the version that runs (`nectarlink.nsi`): the folder
+/// has to be made new first, which ends the app.
+#[cfg(windows)]
+const NO_ROOM_FOR_A_TRIAL: i32 = 4;
+
+/// Has the checked installer at `path` unpack beside the version that runs, and waits until that
+/// was tried ([`trial`]). On an error it's as if there had been no update.
+#[cfg(windows)]
+fn unpack_and_try(path: &Path, version: &str, log: &dyn Fn(&str)) -> Result<(), Outcome> {
+    let setup = |argument: &str| {
+        let mut cmd = std::process::Command::new(path);
+        cmd.args(["/S", argument]).creation_flags(CREATE_NO_WINDOW);
+        cmd.status().map(|status| status.code())
+    };
+    result::note(version, Outcome::Unpacking);
+    match setup("/UNPACK") {
+        Ok(Some(0)) => {}
+        Ok(Some(NO_ROOM_FOR_A_TRIAL)) => {
+            log("installing without a trial");
+            return Ok(());
+        }
+        // It wrote why.
+        Ok(_) => return Err(result::last().map_or(Outcome::Other, |last| last.outcome)),
+        Err(e) => {
+            log(&format!("couldn't start the installer: {e}"));
+            result::note(version, Outcome::NotStarted);
+            return Err(Outcome::NotStarted);
+        }
+    }
+    log(&format!("unpacked {version}; waiting for its trial"));
+    trial::ask_for_a_trial(version).inspect_err(|outcome| {
+        // The room it takes, and what a setup run by hand would go on with.
+        if let Err(e) = setup("/DISCARD") {
+            log(&format!("couldn't remove what was unpacked: {e}"));
+        }
+        result::note(version, *outcome);
+    })
 }
 
 /// What the update service installs, checked again however the update was

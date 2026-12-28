@@ -263,7 +263,7 @@ function InstalledFiles {
         ForEach-Object { "$($_.FullName.Substring($dir.Length + 1)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } | Sort-Object)
 }
 function UpdateLeftovers {
-    @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -in 'new', 'update.busy', 'finish-update.cmd' -or $_.Name -like '*.old' } |
+    @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -in 'new', 'new.version', 'update.busy', 'finish-update.cmd' -or $_.Name -like '*.old' } |
         ForEach-Object Name) + @(Get-ScheduledTask -TaskName 'Nectarlink Finish Update' -ErrorAction SilentlyContinue | ForEach-Object TaskName) +
         @(if ((Get-ItemProperty 'HKLM:\Software\Nectarlink').PSObject.Properties['Updating']) { 'Updating' })
 }
@@ -286,7 +286,28 @@ function LastResult { Get-Content (Join-Path $dir 'update-result.json') -Raw | C
 $result = LastResult
 Check 'so does the result the app shows' ($result.from -eq $oldVersion -and $result.to -eq $newVersion -and $result.outcome -eq 'in_use')
 
-Write-Host "Updating to $newVersion"
+Write-Host 'Unpacking beside the version that runs, as the update task does before the trial'
+$running = Start-Process $exe -ArgumentList '--minimized', '--data-dir', $data -PassThru
+Start-Sleep 5
+$update = Start-Process $Setup -ArgumentList '/S', '/UNPACK' -Wait -PassThru
+Check 'setup unpacks' ($update.ExitCode -eq 0 -and (Test-Path (Join-Path $dir 'new\nectarlink-desktop.exe')))
+Check 'the app goes on meanwhile' (-not $running.HasExited)
+Check "$oldVersion is still installed" ((DisplayVersion) -eq $oldVersion -and (Get-FileHash $exe).Hash -eq $oldAppHash)
+$trial = Join-Path $work 'trial'
+New-Item -ItemType Directory -Force $trial | Out-Null
+$said = Join-Path $work 'trial.txt'
+$run = Start-Process (Join-Path $dir 'new\nectarlink-desktop.exe') -ArgumentList '--trial', '--data-dir', $trial -PassThru -NoNewWindow -RedirectStandardOutput $said -WorkingDirectory $work
+$null = $run.Handle
+$ended = $run.WaitForExit(60000)
+Check "the new version runs there ($((Get-Content $said) -join ', '))" ($ended -and $run.ExitCode -eq 0 -and (Get-Content $said)[-1] -eq 'ready')
+$update = Start-Process $Setup -ArgumentList '/S', '/DISCARD' -Wait -PassThru
+Check 'and is gone again when the trial fails' ($update.ExitCode -eq 0 -and (UpdateLeftovers).Count -eq 0)
+$update = Start-Process $Setup -ArgumentList '/S', '/UNPACK' -Wait -PassThru
+Check 'setup unpacks again' ($update.ExitCode -eq 0)
+Start-Process $exe -ArgumentList '--quit', '--data-dir', $data -Wait
+Check 'the old version quits' ($running.WaitForExit(15000))
+
+Write-Host "Updating to $newVersion with what's unpacked"
 $update = Start-Process $Setup -ArgumentList '/S' -Wait -PassThru
 Check 'setup finished' ($update.ExitCode -eq 0)
 Check "$newVersion replaced it" ((DisplayVersion) -eq $newVersion -and (Get-FileHash $exe).Hash -ne $oldAppHash)

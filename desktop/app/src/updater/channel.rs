@@ -194,7 +194,7 @@ pub(super) fn read_small_file(path: &Path) -> Option<String> {
     if !is_plain_file(&file).unwrap_or(false) {
         return None;
     }
-    const MOST: u64 = 16;
+    const MOST: u64 = 80;
     let mut text = String::new();
     file.take(MOST + 1).read_to_string(&mut text).ok()?;
     (text.len() as u64 <= MOST).then_some(text)

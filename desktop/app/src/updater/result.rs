@@ -40,6 +40,14 @@ pub enum Outcome {
     InUse,
     /// Setup couldn't unpack its files.
     Unpack,
+    /// Setup unpacks the new version beside the old one, or was cut off there.
+    Unpacking,
+    /// The new version is unpacked and waits to be tried (`trial.rs`), or was cut off there.
+    Unpacked,
+    /// The new version didn't run on this PC. Nothing was changed.
+    Trial,
+    /// Nobody tried it: no copy of the app was there to.
+    NoAnswer,
     /// Setup stopped for a reason of its own, or a newer version wrote one this doesn't know.
     #[serde(other)]
     Other,
@@ -49,7 +57,7 @@ impl Outcome {
     /// What the daily count and the report's health lines say.
     fn code(self) -> Code {
         match self {
-            Outcome::Installing => Code::Interrupted,
+            Outcome::Unpacking | Outcome::Unpacked | Outcome::Installing => Code::Interrupted,
             Outcome::Worked => Code::Ok,
             Outcome::Check => Code::Unreachable,
             Outcome::Refused => Code::Rejected,
@@ -59,6 +67,8 @@ impl Outcome {
             Outcome::NoSpace => Code::NoSpace,
             Outcome::InUse => Code::InUse,
             Outcome::Unpack => Code::Unpack,
+            Outcome::Trial => Code::Trial,
+            Outcome::NoAnswer => Code::NoAnswer,
             Outcome::Other => Code::Other,
         }
     }
@@ -71,7 +81,11 @@ impl Outcome {
             Outcome::Download => tr!("Updater", "It couldn't be downloaded."),
             Outcome::NoSpace => tr!("Updater", "There wasn't enough free space on your drive."),
             Outcome::InUse => tr!("Updater", "Another program was using NectarLink's files."),
+            Outcome::Trial => tr!("Updater", "The new version didn't run on this PC."),
             Outcome::Installing
+            | Outcome::Unpacking
+            | Outcome::Unpacked
+            | Outcome::NoAnswer
             | Outcome::Refused
             | Outcome::NoFolder
             | Outcome::NotStarted
@@ -85,6 +99,7 @@ impl Outcome {
         match self {
             Outcome::NoSpace => Some(Stopped::NoSpace),
             Outcome::InUse => Some(Stopped::InUse),
+            Outcome::Trial => Some(Stopped::Trial),
             _ => None,
         }
     }

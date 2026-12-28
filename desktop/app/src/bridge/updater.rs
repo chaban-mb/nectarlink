@@ -175,6 +175,15 @@ fn show_install(progress: f64, status: String) {
     });
 }
 
+/// The new version is unpacked, and tried before it's installed. Only shown when the user asked
+/// for the update.
+#[cfg(windows)]
+pub(crate) fn trying() {
+    if installing().is_some() {
+        show_install(-1.0, tr!("App", "Checking that the new version runs on this PC…"));
+    }
+}
+
 /// The installer that was started stopped, and this copy goes on. `why`: for the user.
 #[cfg(windows)]
 pub(crate) fn installer_stopped(why: String) {

@@ -328,6 +328,21 @@ pub(crate) fn data_fit(dir: &Path) -> Result<DataFit> {
     })
 }
 
+/// Copies the database in `dir`, whole and as it is now, into the folder `to`. Other connections
+/// may be using it.
+pub(crate) fn copy_database(dir: &Path, to: &Path) -> Result<()> {
+    let path = dir.join(FILE_NAME);
+    if !path.exists() {
+        return Ok(());
+    }
+    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.pragma_update(None, "busy_timeout", 5000)?;
+    let copy = to.join(FILE_NAME);
+    new_private_file(&copy)?;
+    conn.execute("VACUUM INTO ?1", [as_text(&copy)?])?;
+    Ok(())
+}
+
 /// A newer version changed the database in `dir` so that this one can't use it: puts the copy
 /// from before in its place and sets the newer one aside. False, with nothing changed, when
 /// there's no such copy.

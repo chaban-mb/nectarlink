@@ -73,7 +73,7 @@ pub fn start() {
                                     && AUTO_INSTALL.load(Ordering::Relaxed) =>
                             {
                                 if let Err(e) = install_with_task(false) {
-                                    tracing::warn!(error = e, "the automatic update didn't start");
+                                    tracing::warn!(error = ?e, "the automatic update didn't start");
                                 }
                             }
                             Ok(_) | Err(StageError::Folder(_)) => {}

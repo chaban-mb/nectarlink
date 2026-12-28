@@ -13,6 +13,8 @@ change things that need a step from you, and its notes say so.
 
 ### Changed
 
+- **An update is tried on your PC before it's installed.** The new version starts once out of sight, on a copy
+  of your data, while NectarLink keeps running. Only if it runs does it replace the version you have.
 - **Going back to an older version is safe from this one on.** The older version uses the data as it is when it
   can. When it can't, it goes back by itself to its copy from before the update, keeps the newer data for 30
   days, and pauses what was waiting to be sent, so nothing goes out twice.

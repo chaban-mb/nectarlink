@@ -58,8 +58,6 @@ pub(crate) struct Options {
     /// The same after the administrator prompt, with no task: the channel
     /// to follow (`--update-elevated <channel>`, see `updater`).
     pub(crate) update_elevated: Option<String>,
-    /// With it: the installer opens the new version (`--open-after`).
-    pub(crate) open_after: bool,
     /// The installer's step (Windows, elevated): set up where each account
     /// keeps its "off" for updates that install by themselves
     /// (`--set-up-update-choices`, see `win::update_off`).
@@ -74,6 +72,8 @@ pub(crate) struct Options {
     /// [`UI_CHECK_SECONDS`], and fail if QML reported a warning or an error.
     /// Qt's messages go to stderr. For CI (`scripts/ui-check.ps1`).
     pub(crate) ui_check: bool,
+    /// `--trial` (needs `--data-dir`): show that this version runs on this PC, see `trial`.
+    pub(crate) trial: bool,
     /// `--version` / `-V`: print the version and exit.
     pub(crate) version: bool,
     /// `--qml-from <dir>` (debug builds only): load the app's QML from a
@@ -167,6 +167,10 @@ pub(crate) fn parse_options_from<I: IntoIterator<Item = std::ffi::OsString>>(ite
                 in_share = false;
                 options.ui_check = true;
             }
+            Some(trial::ARG) => {
+                in_share = false;
+                options.trial = true;
+            }
             Some("--version" | "-V") => {
                 in_share = false;
                 options.version = true;
@@ -205,10 +209,6 @@ pub(crate) fn parse_options_from<I: IntoIterator<Item = std::ffi::OsString>>(ite
                 in_share = false;
                 options.update_elevated =
                     Some(args.next().and_then(|a| a.into_string().ok()).unwrap_or_default());
-            }
-            Some(updater::OPEN_AFTER_ARG) => {
-                in_share = false;
-                options.open_after = true;
             }
             #[cfg(windows)]
             Some(platform::update_off::SET_UP_ARG) => {

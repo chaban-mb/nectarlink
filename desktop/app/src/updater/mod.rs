@@ -27,7 +27,11 @@
 //! it fetches itself, and copies it somewhere only SYSTEM can write before
 //! checking and running it; otherwise it downloads the installer itself.
 //!
-//! The installer replaces the running app, so once the download is ready the
+//! On Windows the new version is tried before anything is replaced ([`trial`]):
+//! the task unpacks it beside the running one, and the app starts it on a copy
+//! of the user's data. Only one that runs is installed.
+//!
+//! The installer replaces the running app, so once the new version is ready the
 //! app starts a small hidden relauncher and quits; the relauncher opens the
 //! new version once the installer is done, or the old one again if the
 //! update didn't go through. Each try is written down first ([`attempt`]), so
@@ -79,10 +83,6 @@ const MIN_BETWEEN: Duration = Duration::from_secs(5 * 60);
 const MAX_INSTALLER: u64 = 400 * 1024 * 1024;
 /// How the folders the update service downloads into start.
 const SERVICE_DIR_PREFIX: &str = "nectarlink-update-";
-/// How long the app waits to hear how the elevated update went: the time to
-/// read the feed and copy and check the installer, or download it again.
-#[cfg(windows)]
-const ELEVATED_WAIT: Duration = Duration::from_secs(10 * 60);
 /// The toast "device" for update notices.
 pub const TOAST_GROUP: &str = "update";
 pub const ACTION_UPDATE: &str = "update";
@@ -121,9 +121,6 @@ pub const SERVICE_ARG: &str = "--update-service";
 /// What the administrator prompt runs when there's no task (Windows):
 /// `nectarlink-desktop.exe --update-elevated <channel>`.
 pub const ELEVATED_ARG: &str = "--update-elevated";
-/// With [`ELEVATED_ARG`]: the installer opens the new version, as the app that
-/// asked has nothing that could.
-pub const OPEN_AFTER_ARG: &str = "--open-after";
 /// The app's file name, as Windows lists what runs.
 #[cfg(windows)]
 const APP_EXE: &str = "nectarlink-desktop.exe";
@@ -184,6 +181,7 @@ mod prompt;
 mod result;
 mod schedule;
 mod service;
+mod trial;
 
 pub use channel::*;
 pub use download::*;

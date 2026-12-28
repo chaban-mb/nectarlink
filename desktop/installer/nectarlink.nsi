@@ -14,6 +14,12 @@
 ;   step to the file; /RUN opens the app afterwards. Without administrator
 ;   rights it asks for them (UAC) and carries on elevated.
 ;
+;   The update task runs it twice: with /UNPACK it only puts the new files in
+;   "new" in the install folder, while the app runs, for it to try them
+;   (desktop/app/src/updater/trial.rs). Without, it goes on from there. If the
+;   trial fails, /DISCARD removes them. /UNPACK ends with 4 when the folder has
+;   to be made new first (RenewInstallDir), which it can't be under the app.
+;
 ; The setup window can pick another folder (#102): /D=<folder> (last, as
 ; NSIS wants) and /ADMINONLY=1 when only administrators can change the
 ; folders above it. Updates go to the folder of the last install. The app's
@@ -122,6 +128,10 @@ Var Busy
 Var SetupLock
 ; The version that was installed before, if any.
 Var FromVersion
+; 1 for /UNPACK (see the top of this file).
+Var UnpackOnly
+; 1 when this version is unpacked in $INSTDIR\new already, by /UNPACK.
+Var Unpacked
 
 !macro Progress line
   ${If} $Progress != ""
@@ -826,6 +836,22 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; $Unpacked: whether /UNPACK put this version in "new", all of it. $INSTDIR
+; is only for administrators to change by then, and this comes last in it.
+Function FindUnpacked
+  StrCpy $Unpacked 0
+  ${If} ${FileExists} "$INSTDIR\new\${EXE}"
+  ${AndIf} ${FileExists} "$INSTDIR\new.version"
+    FileOpen $0 "$INSTDIR\new.version" r
+    FileRead $0 $1
+    FileClose $0
+    ${If} $1 == "${DISPLAY_VERSION}"
+      StrCpy $Unpacked 1
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
 ; Setup stops here, with the old version as it was: says why, and opens it
 ; again when it was asked to open the new one.
 !macro StopSetup REASON LOG OUTCOME
@@ -1041,8 +1067,20 @@ Section "Install"
     ${If} $INSTDIR == "$PROGRAMFILES64\${APP}"
       StrCpy $DirChecked 1
     ${EndIf}
-    ; Before anything is closed, changed or deleted.
-    Call CheckSpace
+    ${GetParameters} $R0
+    StrCpy $UnpackOnly 0
+    ClearErrors
+    ${GetOptions} $R0 "/UNPACK" $R1
+    ${IfNot} ${Errors}
+      StrCpy $UnpackOnly 1
+    ${EndIf}
+    Call FindUnpacked
+    ; Before anything is closed, changed or deleted. What's unpacked has its room.
+    ${If} $Unpacked == 1
+      ClearErrors
+    ${Else}
+      Call CheckSpace
+    ${EndIf}
     ${If} ${Errors}
       !insertmacro StopSetup "${SPACE_ERROR}" "not enough free space" "no_space"
     ${EndIf}
@@ -1083,6 +1121,14 @@ Section "Install"
           Quit
         ${EndIf}
       ${EndIf}
+      ${If} $UnpackOnly == 1
+        !insertmacro RunFolderCheck "-Existing"
+        ${If} $0 != 0
+        ${OrIf} $Renew == 1
+          SetErrorLevel 4
+          Quit
+        ${EndIf}
+      ${EndIf}
       !insertmacro CheckCustomFolder "-Existing" "${INSTALL_FOLDER_ERROR}"
       StrCpy $DirChecked 1
     ${EndIf}
@@ -1105,9 +1151,34 @@ Section "Install"
         Quit
       ${EndIf}
     ${EndIf}
-    !insertmacro Progress "step closing"
-    !insertmacro QuitRunningApp "Update"
+    ; The trial failed, or nobody was there for it.
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/DISCARD" $R1
+    ${IfNot} ${Errors}
+      Delete "$INSTDIR\new.version"
+      ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
+      ${If} $R0 != 1
+        RMDir /r "$INSTDIR\new"
+      ${EndIf}
+      SetErrorLevel 0
+      Quit
+    ${EndIf}
+    ${If} $UnpackOnly == 1
+      ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
+      ${If} $R0 == 1
+        ; An update that was cut off has to be finished first, without the app.
+        SetErrorLevel 4
+        Quit
+      ${EndIf}
+    ${Else}
+      !insertmacro Progress "step closing"
+      !insertmacro QuitRunningApp "Update"
+    ${EndIf}
     !insertmacro Progress "step files"
+    ; Emptied above, if this folder had to be made new. Nobody else changes it now.
+    Call FindUnpacked
+    Delete "$INSTDIR\new.version"
     ; What an update that was cut off still had to put in its place goes
     ; first, so this one starts from a whole version, and has it to go back to.
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
@@ -1129,8 +1200,11 @@ Section "Install"
       ; That one is whole. Its task may not go on while "new" is filled again:
       ; it would put files in place that are only half there.
       Call DropWayBack
+      StrCpy $Unpacked 0
     ${EndIf}
-    RMDir /r "$INSTDIR\new"
+    ${If} $Unpacked != 1
+      RMDir /r "$INSTDIR\new"
+    ${EndIf}
     !insertmacro DeleteSetAside ""
     StrCpy $AppDir "$INSTDIR\new"
   ${EndIf}
@@ -1139,8 +1213,10 @@ Section "Install"
   ; ones, which stay as they are until all the new ones are there. A silent
   ; install skips a file it can't write and only sets the error flag.
   ClearErrors
-  SetOutPath "$AppDir"
-  File /r "${STAGE}\*.*"
+  ${If} $Unpacked != 1
+    SetOutPath "$AppDir"
+    File /r "${STAGE}\*.*"
+  ${EndIf}
   StrCpy $R6 0
   ${If} ${Errors}
     StrCpy $R6 1
@@ -1161,6 +1237,15 @@ Section "Install"
   ${OrIfNot} ${FileExists} "$INSTDIR\new\${EXE}"
     RMDir /r "$INSTDIR\new"
     !insertmacro StopSetup "${UNPACK_ERROR}" "couldn't unpack the files" "unpack"
+  ${EndIf}
+  ${If} $UnpackOnly == 1
+    ; On the disk before the note that it's all there.
+    Call FlushDrive
+    FileOpen $0 "$INSTDIR\new.version" w
+    FileWrite $0 "${DISPLAY_VERSION}"
+    FileClose $0
+    SetErrorLevel 0
+    Quit
   ${EndIf}
   ; Unpacking takes a while: somebody may have opened the app again meanwhile.
   !insertmacro QuitRunningApp "Update"
@@ -1451,6 +1536,7 @@ Section "Uninstall"
   Delete "$APPDATA\${APP}\updates\*.part"
   Delete "$APPDATA\${APP}\update-channel"
   Delete "$APPDATA\${APP}\update-auto"
+  Delete "$APPDATA\${APP}\update-trial"
   Delete "$APPDATA\${APP}\update-feed.json"
   Delete "$APPDATA\${APP}\updates\keep.*"
   RMDir "$APPDATA\${APP}\updates"
@@ -1476,6 +1562,7 @@ Section "Uninstall"
     Delete "$INSTDIR\sparse-package.log"
     Delete "$INSTDIR\update.log"
     Delete "$INSTDIR\update-result.json"
+    Delete "$INSTDIR\new.version"
     Delete "$INSTDIR\uninstall.exe"
   ${EndIf}
 

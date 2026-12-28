@@ -316,6 +316,17 @@ pub fn data_fit(data_dir: &std::path::Path) -> Result<DataFit> {
     store::data_fit(data_dir)
 }
 
+/// Copies the database in `data_dir`, which may be in use, into the folder `to`, for a newer
+/// version to try itself on. Nothing when there's none yet.
+pub fn copy_database(data_dir: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    store::copy_database(data_dir, to)
+}
+
+/// Opens the database copied into `dir` ([`copy_database`]), which upgrades it, and closes it.
+pub fn upgrade_copy(dir: &std::path::Path) -> Result<()> {
+    store::Store::open(dir).map(drop)
+}
+
 /// Adds a made-up paired phone to the store in `data_dir`, so the desktop
 /// app's UI check (`--ui-check`, in a throwaway data folder) also loads the
 /// pages that only show with a phone. It never connects. Not for a real data
