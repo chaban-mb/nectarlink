@@ -18,7 +18,7 @@ SettingsSection {
     prefetch: page.buildRest
     onToggled: page.toggleSection("updates")
 
-    // `{ version, at, why }`, null before the first update.
+    // `{ version, at, why, byHand }`, null before the first update.
     readonly property var lastUpdate: Updater.lastUpdate.length > 0 ? JSON.parse(Updater.lastUpdate) : null
 
     Card {
@@ -76,6 +76,14 @@ SettingsSection {
                         return ""
                     const when = new Date(lastUpdate.at * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
                     return [lastUpdate.version, when, lastUpdate.why].filter((part) => part.length > 0).join(" · ")
+                }
+                Button {
+                    objectName: "downloadPageButton"
+                    visible: Boolean(lastUpdate) && lastUpdate.byHand === true
+                    text: qsTranslate("SettingsPage", "Download page")
+                    variant: "tonal"
+                    size: "sm"
+                    onClicked: Links.open("releases")
                 }
             }
             Divider { width: parent.width; visible: goBackRow.visible }

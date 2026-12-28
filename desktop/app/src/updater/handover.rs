@@ -5,13 +5,13 @@
 
 use super::*;
 
-/// The updater that belongs to this installation. Setup notes where it is, in a place only
-/// administrators can change.
+/// The updater that belongs to this installation, in a place only administrators can change.
 #[cfg(windows)]
 pub(super) fn updater_exe() -> Result<PathBuf, String> {
-    use nectarlink_update::{installed::UPDATER, win::registry};
-    let path = registry::text(registry::KEY, UPDATER).map(PathBuf::from).ok_or("no updater is installed")?;
-    if path.is_file() { Ok(path) } else { Err("the updater is gone".into()) }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    exe.parent()
+        .and_then(nectarlink_update::installed::updater)
+        .ok_or_else(|| "no updater is installed".into())
 }
 
 /// Starts [`TASK`], tries the new version once it's unpacked, and quits so the
@@ -22,8 +22,11 @@ pub(super) fn updater_exe() -> Result<PathBuf, String> {
 #[cfg(windows)]
 pub(super) fn install_with_task(shown: bool) -> Result<(), NotInstalled> {
     let task = NotInstalled::Task;
+    // Windows says it started the task even when the program is gone.
+    updater_exe().map_err(task)?;
     let update = available().ok_or_else(|| task("no update".into()))?;
     let data_dir = &core_host::host().data_dir;
+    let earlier = attempt::read(data_dir);
     // Without a note of it, a task that can't install would be asked again
     // after every restart: only a click goes on then.
     if let Err(e) = attempt::note_asked(data_dir, &update.version)
@@ -41,21 +44,40 @@ pub(super) fn install_with_task(shown: bool) -> Result<(), NotInstalled> {
         attempt::note_counted(data_dir);
     });
     let ready = tried.map_err(NotInstalled::Update)?;
-    let _opener = hand_over(ready.as_deref(), shown).map_err(task)?;
+    // Unpacking and the trial took a while. Without an answer the updater drops it, and it's tried
+    // again at the next quiet moment.
+    if !shown && ready.is_some() && !quiet() {
+        attempt::put_back(data_dir, earlier);
+        return Err(NotInstalled::NotNow);
+    }
+    let _opener = hand_over(ready.as_deref(), shown).inspect_err(|e| {
+        if let NotInstalled::Update(outcome) = e {
+            result::count(*outcome);
+            attempt::note_counted(data_dir);
+        }
+    })?;
     tracing::info!(version = update.version, "updating; quitting for the installer");
     quit_for_update();
     Ok(())
 }
 
 /// Leaves the updater waiting to open the app again, and then lets the version that passed its
-/// trial (`ready`) be installed. Without something to open it: better no update.
+/// trial (`ready`) be installed. Without something to open it, or when the updater doesn't wait for
+/// the answer any more: better no update.
 #[cfg(windows)]
-pub(super) fn hand_over(ready: Option<&str>, shown: bool) -> Result<Opener, String> {
+pub(super) fn hand_over(ready: Option<&str>, shown: bool) -> Result<Opener, NotInstalled> {
     let opener = open_again(shown);
     if let Some(version) = ready {
         trial::answer(version, opener.is_ok());
     }
-    opener
+    let opener = opener.map_err(NotInstalled::Task)?;
+    match ready.map_or(Ok(()), trial::is_taken) {
+        Ok(()) => Ok(opener),
+        Err(outcome) => {
+            opener.cancel();
+            Err(NotInstalled::Update(outcome))
+        }
+    }
 }
 
 /// What waits to open the app again. It goes on without this.

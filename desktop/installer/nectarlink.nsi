@@ -40,7 +40,8 @@
 ; version's fourth number: a nightly's number, 999 for a release), DISPLAY_VERSION
 ; (e.g. 0.0.1-beta.2), ARCH (x64 or arm64), STAGE (the folder with the app
 ; and its Qt files), UNPACKED_MB (how much that is), UPDATER and
-; UPDATER_NAME (the updater and its name in the install folder), ICON, OUTFILE.
+; UPDATER_NAME (the updater and its name in the install folder), OLDEST_OK (the
+; oldest version a PC may go back to, .github/scripts/oldest-ok.txt), ICON, OUTFILE.
 
 Unicode true
 ManifestDPIAware true
@@ -131,6 +132,8 @@ Var FromVersion
 Var UnpackOnly
 ; 1 when this version is unpacked in $INSTDIR\new already, by /UNPACK.
 Var Unpacked
+; This setup put its updater in the folder: it goes again when the update doesn't.
+Var NewUpdater
 
 !macro Progress line
   ${If} $Progress != ""
@@ -165,6 +168,7 @@ Var Unpacked
 !define INSTALL_FOLDER_ERROR "Setup couldn't make that folder safe for NectarLink. Choose another folder."
 !define FILES_ERROR "Some of NectarLink's files are in use. Restart your PC and try again."
 !define RUNNING_ERROR "Setup is already running. Wait until it's done."
+!define SWAP_ERROR "Setup couldn't put NectarLink's files in place. Restart your PC and try again."
 !define UNPACK_ERROR "Setup couldn't unpack NectarLink's files. Check the drive and try again."
 ; What setup needs beside the files themselves, in MB: the last bits of a
 ; drive are never all to be had.
@@ -670,6 +674,17 @@ FunctionEnd
   Pop $0
 !macroend
 
+; After RunUpdater for the files: stops setup when it didn't do it (installed.rs,
+; UNDONE and STUCK), and says a file was in use only when one was.
+!macro StopUnlessInPlace
+  ${If} $0 == 3
+  ${OrIf} $0 == 4
+    !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
+  ${ElseIf} $0 != 0
+    !insertmacro StopSetup "${SWAP_ERROR}" "the updater ended with $0" "other"
+  ${EndIf}
+!macroend
+
 ; Setup stops here, with the old version as it was: says why, and opens it
 ; again when it was asked to open the new one.
 !macro StopSetup REASON LOG OUTCOME
@@ -907,9 +922,12 @@ Section "Install"
     ${Else}
       Call CheckSpace
       ${If} ${Errors} ; Which clears the flag.
+        ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
         ${If} $DirChecked == 1
+        ${AndIf} $R0 == ""
         ${AndIf} ${FileExists} "$INSTDIR\previous\*.*"
-          ; Rather no way back to the version before last than no update.
+          ; Rather no way back to the version before last than no update. Not when
+          ; files were being swapped: some of the app's own may still be in there.
           RMDir /r "$INSTDIR\previous"
           Call CheckSpace
         ${Else}
@@ -1020,9 +1038,7 @@ Section "Install"
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
     ${If} $R0 != ""
       !insertmacro RunUpdater '--finish --dir "$INSTDIR"'
-      ${If} $0 != 0
-        !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
-      ${EndIf}
+      !insertmacro StopUnlessInPlace
       StrCpy $Unpacked 0
     ${EndIf}
     ${If} $Unpacked != 1
@@ -1076,7 +1092,9 @@ Section "Install"
   !insertmacro QuitRunningApp "Update"
   ; Beside the one that's in use, which may be running this setup.
   CreateDirectory "$INSTDIR\updater"
+  StrCpy $NewUpdater 0
   ${IfNot} ${FileExists} "$INSTDIR\updater\${UPDATER_NAME}"
+    StrCpy $NewUpdater 1
     ClearErrors
     File "/oname=$INSTDIR\updater\${UPDATER_NAME}" "${UPDATER}"
     ${If} ${Errors}
@@ -1086,15 +1104,21 @@ Section "Install"
     ${EndIf}
   ${EndIf}
   ; Puts "new" in place by renaming. Cut off, it goes on at the next start.
-  !insertmacro RunUpdater '--swap --dir "$INSTDIR" --to ${DISPLAY_VERSION} --admin-only $AdminOnly'
+  ; It stays noted as cut off until --register below.
+  !insertmacro RunUpdater '--swap --dir "$INSTDIR" --to ${DISPLAY_VERSION} --oldest-ok ${OLDEST_OK} --admin-only $AdminOnly'
   ${If} $0 != 0
     ; Still under way: not even the old files could all be put back, or something
     ; ended the updater. It goes on later, and needs what's in "new".
     ReadRegDWORD $R0 HKLM "Software\${APP}" "Updating"
     ${If} $R0 == ""
       RMDir /r "$INSTDIR\new"
+      ${If} $NewUpdater == 1
+        Delete "$INSTDIR\updater\${UPDATER_NAME}"
+        ; Only when it's empty.
+        RMDir "$INSTDIR\updater"
+      ${EndIf}
     ${EndIf}
-    !insertmacro StopSetup "${FILES_ERROR}" "some files were in use" "in_use"
+    !insertmacro StopUnlessInPlace
   ${EndIf}
   ; Everything in the folder gets its owner below, and nobody else can open
   ; this one.
@@ -1359,6 +1383,7 @@ Section "Uninstall"
     RMDir /r /REBOOTOK "$INSTDIR\updater"
     RMDir /r /REBOOTOK "$INSTDIR\previous"
     Delete "$INSTDIR\previous.added"
+    Delete "$INSTDIR\files.txt"
     Delete "$INSTDIR\uninstall.exe"
   ${EndIf}
 

@@ -64,6 +64,13 @@ pub fn may_go_back(
     Ok(())
 }
 
+/// The oldest version allowed that comes with `version`: never above that itself, or a slip in the
+/// file it's from would refuse the way back for good, as it only ever goes up.
+pub fn believable(oldest_ok: Option<String>, version: &str) -> Option<String> {
+    oldest_ok
+        .filter(|oldest| crate::version::compare(oldest, version).is_some() && !is_newer(oldest, version))
+}
+
 /// The newer of two versions, for the oldest one allowed, which only ever goes up.
 pub fn newest(a: Option<String>, b: Option<String>) -> Option<String> {
     match (a, b) {
@@ -129,9 +136,14 @@ mod kept {
         }
     }
 
-    /// The oldest version that may run, as far as the feeds said, with what one just said.
+    /// The oldest version that may run, as far as is known by now.
+    pub fn oldest_known() -> Option<String> {
+        registry::text(KEY, OLDEST_OK)
+    }
+
+    /// The oldest version that may run, as far as the feeds and setup said, with what one just said.
     pub fn oldest_ok(heard: Option<String>) -> Option<String> {
-        let known = registry::text(KEY, OLDEST_OK);
+        let known = oldest_known();
         let oldest = newest(known.clone(), heard);
         if oldest != known
             && let Some(oldest) = &oldest
@@ -187,6 +199,28 @@ mod tests {
         assert_eq!(newest(Some("0.1.9".into()), Some("0.1.8".into())).as_deref(), Some("0.1.9"));
         assert_eq!(newest(None, Some("0.1.8".into())).as_deref(), Some("0.1.8"));
         assert_eq!(newest(Some("0.1.9".into()), None).as_deref(), Some("0.1.9"));
+    }
+
+    #[test]
+    fn nightlies_of_one_version_go_back_to_each_other() {
+        let previous = Previous { version: "0.1.9-nightly.1".into(), ..kept(true) };
+        let ask = |oldest| may_go_back("0.1.9-nightly.1", Why::Asked, Some(&previous), NOW, Some(oldest));
+        // What goes into every feed and setup from the first version that can go back.
+        let first = include_str!("../../../.github/scripts/oldest-ok.txt").trim();
+        assert!(worth_keeping(first));
+        assert_eq!(ask("0.1.9-nightly.1"), Ok(()));
+        assert!(ask("0.1.9-nightly.2").is_err());
+        assert!(ask("0.1.9").is_err(), "a release is newer than its nightlies");
+    }
+
+    #[test]
+    fn a_version_never_says_that_it_is_too_old_itself() {
+        let from = |version| believable(Some("0.1.9".into()), version);
+        assert_eq!(from("0.1.9").as_deref(), Some("0.1.9"));
+        assert_eq!(from("0.1.10-nightly.1").as_deref(), Some("0.1.9"));
+        assert_eq!(from("0.1.9-nightly.3"), None);
+        assert_eq!(believable(Some("0.19".into()), "0.1.9"), None);
+        assert_eq!(believable(None, "0.1.9"), None);
     }
 
     #[test]

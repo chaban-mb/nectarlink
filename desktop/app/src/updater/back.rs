@@ -20,6 +20,7 @@ static UPDATED: AtomicBool = AtomicBool::new(false);
 
 /// This copy starts on the user's data, in `data_dir`: it hasn't run yet.
 pub fn starting(data_dir: &Path) {
+    trial::clear_leftover(data_dir);
     let _ = std::fs::remove_file(data_dir.join(RAN_WELL_FILE));
     COUNTS.store(true, Ordering::Release);
 }
@@ -79,7 +80,15 @@ pub fn kept_version() -> Option<(String, u64)> {
         let kept = previous::read()?;
         // Setup may have needed its room for an update that didn't happen.
         let there = std::env::current_exe().ok()?.with_file_name("previous").join(APP_EXE);
-        (there.is_file() && kept.until > previous::unix_now()).then_some((kept.version, kept.until))
+        // The updater refuses it for the same reasons.
+        let may = previous::may_go_back(
+            &kept.version,
+            previous::Why::Asked,
+            Some(&kept),
+            previous::unix_now(),
+            previous::oldest_known().as_deref(),
+        );
+        (there.is_file() && may.is_ok()).then_some((kept.version, kept.until))
     }
     #[cfg(not(windows))]
     None
@@ -162,9 +171,10 @@ pub fn go_back() -> Result<(), String> {
         /// Asking for an administrator, reading the feeds and swapping the files.
         const WITHIN: Duration = Duration::from_secs(4 * 60);
         let (version, _) = kept_version().ok_or_else(|| failed("it isn't kept any more"))?;
+        let exe = std::env::current_exe().map_err(|e| failed(&e.to_string()))?;
         let before = result::last();
         let opener = open_again(true).map_err(|e| failed(&e))?;
-        if !ask_to_go_back(&version, Why::Asked) {
+        if !exe.parent().is_some_and(|dir| ask_to_go_back(dir, &version, Why::Asked)) {
             opener.cancel();
             return Err(failed("the updater didn't start"));
         }
@@ -180,6 +190,7 @@ pub fn go_back() -> Result<(), String> {
             }
         }
         opener.cancel();
+        nectarlink_update::shared::withdraw_ask();
         Err(failed("the updater refused, or a file was held"))
     }
     #[cfg(not(windows))]

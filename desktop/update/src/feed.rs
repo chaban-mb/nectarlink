@@ -124,7 +124,7 @@ fn validated(mut feed: Feed, channel: Channel) -> Result<Feed, String> {
     if !feed.notes.starts_with(NOTES) {
         feed.notes = format!("{NOTES}releases");
     }
-    feed.oldest_ok = feed.oldest_ok.filter(|v| v.len() <= 64 && version::compare(v, "0.0.0").is_some());
+    feed.oldest_ok = crate::previous::believable(feed.oldest_ok.filter(|v| v.len() <= 64), &feed.version);
     feed.name = feed.name.filter(|n| n.len() <= 64 && !n.chars().any(char::is_control));
     feed.files.retain(|f| {
         is_plain_name(&f.name)
@@ -290,6 +290,7 @@ mod tests {
         };
         assert_eq!(checked("0.1.4").as_deref(), Some("0.1.4"));
         assert_eq!(checked("everything"), None);
+        assert_eq!(checked("0.1.6"), None, "newer than the feed's own version");
         let plain = r#"{"schema":1,"channel":"stable","version":"0.1.7","notes":"","files":[]}"#;
         assert_eq!(serde_json::from_str::<Feed>(plain).unwrap().oldest_ok, None);
     }

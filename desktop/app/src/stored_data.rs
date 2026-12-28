@@ -67,6 +67,21 @@ pub fn tell_about_database(node: Node) {
     });
 }
 
+/// Says that a newer version changed the database and this one can't use it, also when no window is
+/// open. The text is for the window.
+pub fn tell_its_newer() -> String {
+    let body = tr!(
+        "StoredData",
+        "A newer version changed your data, and this one can't read it. Nothing is lost: it's back with the next update."
+    );
+    let said = body.clone();
+    nectarlink_core::threads::spawn("database-newer", move || {
+        std::thread::sleep(AFTER_START);
+        show("database", tr!("StoredData", "NectarLink can't open your data"), said);
+    });
+    body
+}
+
 fn show(key: &str, title: String, body: String) {
     toast::show(toast::Toast {
         device: TOAST_GROUP.into(),

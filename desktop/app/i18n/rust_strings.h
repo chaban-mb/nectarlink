@@ -1221,7 +1221,9 @@ static const char *const nectarlink_rust_strings[] = {
     QT_TRANSLATE_NOOP("Storage", "Unsaved file"), // desktop/app/src/linux/storage/kept.rs
     QT_TRANSLATE_NOOP("Storage", "What you wrote is in %1 on this PC."), // desktop/app/src/linux/storage/kept.rs
     QT_TRANSLATE_NOOP("Storage", "You can open and copy its files. What you add or change stays on this PC."), // desktop/app/src/storage/imp/win.rs
+    QT_TRANSLATE_NOOP("StoredData", "A newer version changed your data, and this one can't read it. Nothing is lost: it's back with the next update."), // desktop/app/src/stored_data.rs
     QT_TRANSLATE_NOOP("StoredData", "Check your settings"), // desktop/app/src/stored_data.rs
+    QT_TRANSLATE_NOOP("StoredData", "NectarLink can't open your data"), // desktop/app/src/stored_data.rs
     QT_TRANSLATE_NOOP("StoredData", "NectarLink uses its copy from before the update"), // desktop/app/src/stored_data.rs
     QT_TRANSLATE_NOOP("StoredData", "NectarLink went back to its copy from the last update. Check your devices in Settings."), // desktop/app/src/stored_data.rs
     QT_TRANSLATE_NOOP("StoredData", "NectarLink's database was damaged"), // desktop/app/src/stored_data.rs
@@ -1366,6 +1368,7 @@ static const char *const nectarlink_rust_strings[] = {
     QT_TRANSLATE_NOOP("Updater", "NectarLink is still on the version you had. Try again from Settings."), // desktop/app/src/updater/install.rs
     QT_TRANSLATE_NOOP("Updater", "NectarLink is up to date."), // desktop/app/src/updater/schedule.rs
     QT_TRANSLATE_NOOP("Updater", "NectarLink is updated to %1"), // desktop/app/src/updater/install.rs
+    QT_TRANSLATE_NOOP("Updater", "NectarLink's updater is missing. Install the new version from the download page."), // desktop/app/src/updater/prompt.rs
     QT_TRANSLATE_NOOP("Updater", "Nightly %1"), // desktop/app/src/updater/mod.rs
     QT_TRANSLATE_NOOP("Updater", "Nightly %1 (%2)"), // desktop/app/src/updater/mod.rs
     QT_TRANSLATE_NOOP("Updater", "Setup couldn't finish."), // desktop/app/src/updater/result.rs

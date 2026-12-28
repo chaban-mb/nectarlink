@@ -13,10 +13,12 @@
 
 use std::process::{Child, Command, Stdio};
 
+// Where in the data folder the copy goes that a trial may change. The core removes it with its
+// own copies when a device is unpaired or everything is cleared.
+use nectarlink_core::TRIAL_FOLDER as FOLDER;
+
 use super::*;
 
-/// Where in the data folder the copy goes that a trial may change.
-const FOLDER: &str = "trial";
 /// How long the new version may take to say that it runs. It's read from the disk for the first
 /// time then, by a virus scanner too.
 const READY_WITHIN: Duration = Duration::from_secs(60);
@@ -31,6 +33,45 @@ pub(super) fn answer(version: &str, runs: bool) {
     if let Err(e) = std::fs::write(trial_file(), trial_answer(version, runs)) {
         // The task gives up in a while, and the update is tried again later.
         tracing::warn!(error = %e, "can't tell the update task how the trial went");
+    }
+}
+
+/// How long the updater may take to read the answer: it looks twice a second.
+#[cfg(windows)]
+const TAKEN_WITHIN: Duration = Duration::from_secs(10);
+
+/// Waits until the updater goes on after the answer `ok` about `version`. It may have given up
+/// waiting just before, and then this app mustn't quit.
+#[cfg(windows)]
+pub(super) fn is_taken(version: &str) -> Result<(), Outcome> {
+    let since = Instant::now();
+    loop {
+        match taken(version, result::last()) {
+            Some(taken) => return taken,
+            None if since.elapsed() > TAKEN_WITHIN => return Err(Outcome::NoAnswer),
+            None => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
+/// Whether `last` says that `version` is being installed; `None` while it's still waiting.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn taken(version: &str, last: Option<result::Last>) -> Option<Result<(), Outcome>> {
+    // Not readable for a moment, perhaps.
+    let last = last?;
+    match last.outcome {
+        _ if last.to != version => Some(Err(Outcome::NoAnswer)),
+        Outcome::Unpacked => None,
+        Outcome::Installing | Outcome::Worked => Some(Ok(())),
+        stopped => Some(Err(stopped)),
+    }
+}
+
+/// Removes the copy of the data a trial left that was cut off. Not while one runs: only the app
+/// that starts does this.
+pub fn clear_leftover(data_dir: &Path) {
+    if let Err(e) = remove_folder(&data_dir.join(FOLDER)) {
+        tracing::warn!(error = %e, "can't remove an old trial's copy of the data");
     }
 }
 
@@ -131,15 +172,24 @@ fn remove_folder(folder: &Path) -> std::io::Result<()> {
 /// The database and the settings, in a new folder only this user can open.
 fn copy_data(data_dir: &Path, folder: &Path) -> Result<(), String> {
     remove_folder(folder).map_err(|e| format!("an old trial: {e}"))?;
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder).map_err(|e| format!("its folder: {e}"))?;
+    new_folder(folder).map_err(|e| format!("its folder: {e}"))?;
     nectarlink_core::copy_database(data_dir, folder).map_err(|e| format!("the database: {e}"))?;
     match std::fs::copy(data_dir.join(SETTINGS), folder.join(SETTINGS)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("the settings: {e}")),
         _ => Ok(()),
     }
+}
+
+#[cfg(unix)]
+fn new_folder(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(folder)
+}
+
+/// In the user's own profile, which other accounts can't open.
+#[cfg(not(unix))]
+fn new_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(folder)
 }
 
 const SETTINGS: &str = "desktop-settings.json";
@@ -229,6 +279,33 @@ mod tests {
         assert_eq!(progress(None, Some(last(Outcome::Unpacking, 9))), Progress::Waiting);
         assert_eq!(progress(None, Some(last(Outcome::Installing, 9))), Progress::Installing);
         assert_eq!(progress(None, Some(last(Outcome::Check, 9))), Progress::Stopped(Outcome::Check));
+    }
+
+    #[test]
+    fn the_app_only_quits_for_an_update_that_goes_on() {
+        let last =
+            |to: &str, outcome| Some(result::Last { from: "0.1.9".into(), to: to.into(), outcome, at: 5 });
+        assert_eq!(taken("0.2.0", None), None);
+        assert_eq!(taken("0.2.0", last("0.2.0", Outcome::Unpacked)), None);
+        assert_eq!(taken("0.2.0", last("0.2.0", Outcome::Installing)), Some(Ok(())));
+        for (now, why) in [
+            (last("0.2.0", Outcome::NoAnswer), Outcome::NoAnswer),
+            (last("0.2.0", Outcome::InUse), Outcome::InUse),
+            (last("0.2.1", Outcome::Unpacked), Outcome::NoAnswer),
+        ] {
+            assert_eq!(taken("0.2.0", now), Some(Err(why)));
+        }
+    }
+
+    #[test]
+    fn a_copy_left_by_a_trial_goes_at_the_next_start() {
+        let data = tempfile::tempdir().unwrap();
+        clear_leftover(data.path());
+        std::fs::create_dir(data.path().join(FOLDER)).unwrap();
+        std::fs::write(data.path().join(FOLDER).join("nectarlink.db"), "chats").unwrap();
+        std::fs::write(data.path().join(SETTINGS), "{}").unwrap();
+        clear_leftover(data.path());
+        assert!(!data.path().join(FOLDER).exists() && data.path().join(SETTINGS).exists());
     }
 
     #[cfg(unix)]

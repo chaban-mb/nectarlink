@@ -90,6 +90,19 @@ pub(super) fn note_asked(data_dir: &Path, version: &str) -> std::io::Result<()> 
     write(data_dir, &after_asking(read(data_dir), version, now()))
 }
 
+/// The task was asked, but the update was put off before it could fail: `earlier` is what was noted
+/// before that.
+#[cfg(any(windows, test))]
+pub(super) fn put_back(data_dir: &Path, earlier: Option<Attempt>) {
+    let done = match earlier {
+        Some(earlier) => write(data_dir, &earlier),
+        None => std::fs::remove_file(data_dir.join(ATTEMPT_FILE)),
+    };
+    if let Err(e) = done {
+        tracing::debug!(error = %e, "couldn't take back the note of the update");
+    }
+}
+
 /// This version is running: an attempt at it (or an older one) went through.
 pub(super) fn settle(data_dir: &Path, current: &str) {
     if read(data_dir).is_some_and(|attempt| !is_newer(&attempt.version, current)) {
@@ -139,6 +152,19 @@ mod tests {
 
     fn asked(version: &str, count: u32, at: u64) -> Attempt {
         Attempt { version: version.into(), count, at, ..Attempt::default() }
+    }
+
+    #[test]
+    fn an_update_put_off_for_the_user_doesnt_count_as_an_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        for earlier in [None, Some(asked("0.2.0", 2, 7))] {
+            if let Some(earlier) = &earlier {
+                write(dir.path(), earlier).unwrap();
+            }
+            note_asked(dir.path(), "0.2.0").unwrap();
+            put_back(dir.path(), earlier.clone());
+            assert_eq!(read(dir.path()), earlier);
+        }
     }
 
     #[test]

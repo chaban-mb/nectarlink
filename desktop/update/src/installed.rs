@@ -7,7 +7,8 @@
 //! start any more. So before the first file moves, `HKLM\Software\Nectarlink` says that it's
 //! under way, and a task ([`tasks::FINISH`]) runs this program as SYSTEM at the next start or
 //! sign-in. Only where nobody but administrators can change the folder; elsewhere running setup
-//! again finishes it.
+//! again finishes it. Both stay until setup registered the updater that belongs to the new files,
+//! or that task did.
 
 use std::{
     fs::File,
@@ -35,7 +36,8 @@ use crate::{
     },
 };
 
-/// `--swap --dir <folder> --to <version> --admin-only <0|1>`: setup's step once `new` is whole.
+/// `--swap --dir <folder> --to <version> --oldest-ok <version> --admin-only <0|1>`: setup's step
+/// once `new` is whole.
 pub const SWAP_ARG: &str = "--swap";
 /// `--finish [--dir <folder>]`: goes on with a swap that was cut off.
 pub const FINISH_ARG: &str = "--finish";
@@ -51,6 +53,8 @@ const FAILED: u8 = 1;
 /// Files are being swapped (one of [`Under`]), and the version that's put in place.
 const UPDATING: &str = "Updating";
 const UPDATING_TO: &str = "UpdatingTo";
+/// Whether only administrators can change the folder, for whoever finishes it.
+const UPDATING_ADMIN_ONLY: &str = "UpdatingAdminOnly";
 /// The updater in use: the app and the task start this one.
 pub const UPDATER: &str = "Updater";
 
@@ -66,6 +70,8 @@ enum Under {
     WentBack = 2,
     /// The user asked for the version before.
     TakenBack = 3,
+    /// The new files are in place, and their updater isn't registered yet.
+    Registering = 4,
 }
 
 impl Under {
@@ -74,6 +80,7 @@ impl Under {
             1 => Some(Under::Update),
             2 => Some(Under::WentBack),
             3 => Some(Under::TakenBack),
+            4 => Some(Under::Registering),
             _ => None,
         }
     }
@@ -129,22 +136,33 @@ fn code(result: Result<Swapped, String>) -> ExitCode {
 
 /// Puts `new` in the place of what's in `dir`. The app isn't running any more. The version that
 /// was there is kept, for a while.
-pub fn swap(dir: &Path, version: &str, admin_only: bool) -> ExitCode {
-    code(try_swap(dir, version, admin_only))
+///
+/// `oldest_ok` is the oldest version that may run, as far as `version` knows: a PC that has it by
+/// hand and is offline must not go back below that either.
+pub fn swap(dir: &Path, version: &str, oldest_ok: &str, admin_only: bool) -> ExitCode {
+    code(try_swap(dir, version, oldest_ok, admin_only))
 }
 
-fn try_swap(dir: &Path, version: &str, admin_only: bool) -> Result<Swapped, String> {
+fn try_swap(dir: &Path, version: &str, oldest_ok: &str, admin_only: bool) -> Result<Swapped, String> {
     let _turn = take_turn(dir).map_err(|e| e.to_string())?;
+    not_cut_off()?;
+    previous::oldest_ok(previous::believable(Some(oldest_ok.to_owned()), version));
     previous::forget();
     swap::clear(dir, PREVIOUS, delete_at_restart).map_err(|e| format!("the version before last: {e}"))?;
-    swap::note_added(dir).map_err(|e| format!("what's new: {e}"))?;
+    swap::prepare(dir).map_err(|e| format!("what's new: {e}"))?;
     begin(dir, Under::Update, version, admin_only)?;
-    go_on(dir, Under::Update)
+    go_on(dir, Under::Update, false)
+}
+
+/// One that was cut off has to be finished first: the folder has half of each version.
+fn not_cut_off() -> Result<(), String> {
+    Under::way().map_or(Ok(()), |under| Err(format!("{under:?} was cut off and isn't finished")))
 }
 
 /// Before the first file moves: what makes sure that it's finished.
 fn begin(dir: &Path, under: Under, version: &str, admin_only: bool) -> Result<(), String> {
     registry::set_text(KEY, UPDATING_TO, version)?;
+    registry::set_number(KEY, UPDATING_ADMIN_ONLY, admin_only.into())?;
     registry::set_number(KEY, UPDATING, under as u32)?;
     if admin_only && let Some(updater) = updaters(dir).into_iter().next_back() {
         tasks::register(tasks::FINISH, &updater, FINISH_ARG);
@@ -154,39 +172,65 @@ fn begin(dir: &Path, under: Under, version: &str, admin_only: bool) -> Result<()
     Ok(())
 }
 
-/// Swaps the files, also when that was cut off before, and then notes what's there now.
-fn go_on(dir: &Path, under: Under) -> Result<Swapped, String> {
-    let swapped = if under == Under::Update { swap::forward(dir) } else { swap::back(dir) };
-    let swapped = swapped.map_err(|e| e.to_string())?;
+/// Swaps the files, also when that was cut off before (`resumed`), and then notes what's there now.
+fn go_on(dir: &Path, under: Under, resumed: bool) -> Result<Swapped, String> {
+    let swapped = match under {
+        Under::Update => swap::forward(dir),
+        Under::WentBack | Under::TakenBack => swap::back(dir),
+        Under::Registering => return Ok(Swapped::Done),
+    };
+    let swapped = swapped.map_err(|e| e.to_string())?.since(resumed);
     if swapped == Swapped::Stuck {
         return Ok(swapped);
     }
     flush_drive(dir);
     if swapped == Swapped::Done {
         match under {
-            Under::Update => updated(dir),
+            Under::Update => {
+                updated(dir);
+                registry::set_number(KEY, UPDATING, Under::Registering as u32)?;
+                registry::flush();
+                return Ok(swapped);
+            }
             Under::WentBack => is_back(dir, Outcome::WentBack),
             Under::TakenBack => is_back(dir, Outcome::TakenBack),
+            Under::Registering => {}
         }
     }
-    registry::remove(KEY, UPDATING);
-    registry::remove(KEY, UPDATING_TO);
-    tasks::remove(tasks::FINISH);
+    if under == Under::Update {
+        // The version that's there stays, and this was about the new one.
+        let _ = std::fs::remove_file(dir.join(swap::ADDED));
+    }
+    all_done();
     Ok(swapped)
 }
 
-/// A new version is in place. What it replaced stays, to go back to, when it can be gone back to.
+/// Nothing is left to finish.
+fn all_done() {
+    registry::remove(KEY, UPDATING);
+    registry::remove(KEY, UPDATING_TO);
+    registry::remove(KEY, UPDATING_ADMIN_ONLY);
+    tasks::remove(tasks::FINISH);
+}
+
+/// A new version is in place, and Windows' list names it: from here on it's watched, and setup may
+/// not get to its end. What it replaced stays, to go back to, when it can be gone back to.
 fn updated(dir: &Path) {
     let before = registry::installed_version().unwrap_or_default();
-    let to = registry::text(KEY, UPDATING_TO).unwrap_or_default();
+    let Some(to) = registry::text(KEY, UPDATING_TO) else { return };
     previous::forgive(&to);
+    // Cut off right after this was done.
+    if before == to && previous::read().is_some() {
+        return;
+    }
     // Not the same version over itself, a repair: that says nothing about whether it runs. Nor a
     // first install, which left nothing.
     let whole = dir.join(PREVIOUS).join(APP_EXE).is_file();
-    if whole && before != to && previous::worth_keeping(&before) && previous::keep(&before).is_ok() {
-        return;
+    let kept = whole && before != to && previous::worth_keeping(&before) && previous::keep(&before).is_ok();
+    if !kept {
+        forget_previous(dir);
     }
-    forget_previous(dir);
+    let _ = registry::set_text(UNINSTALL_KEY, "DisplayVersion", &to);
 }
 
 /// The version that was kept goes.
@@ -207,8 +251,9 @@ fn is_back(dir: &Path, outcome: Outcome) {
     let version = registry::text(KEY, UPDATING_TO).unwrap_or_default();
     // Cut off right after this was done.
     if bad != version {
-        let _ = registry::set_text(UNINSTALL_KEY, "DisplayVersion", &version);
+        // First: with its name gone from the list, nobody would know it any more.
         let _ = previous::set_bad_version(&bad);
+        let _ = registry::set_text(UNINSTALL_KEY, "DisplayVersion", &version);
         let _ = result::note(dir, &version, &bad, outcome);
     }
     let _ = swap::clear(dir, swap::UNDONE, delete_at_restart);
@@ -219,6 +264,7 @@ fn is_back(dir: &Path, outcome: Outcome) {
 /// ([`previous::may_go_back`]). The app is asked to quit first, in every account.
 pub fn go_back(dir: &Path, version: &str, why: previous::Why) -> Result<Swapped, String> {
     let _turn = take_turn(dir).map_err(|e| e.to_string())?;
+    not_cut_off()?;
     if !dir.join(PREVIOUS).join(APP_EXE).is_file() {
         return Err("it isn't there any more".into());
     }
@@ -226,12 +272,21 @@ pub fn go_back(dir: &Path, version: &str, why: previous::Why) -> Result<Swapped,
     crate::win::process::make_way(APP_EXE);
     let under = if why == previous::Why::Asked { Under::TakenBack } else { Under::WentBack };
     begin(dir, under, version, tasks::exists(tasks::UPDATE))?;
-    go_on(dir, under)
+    go_on(dir, under, false)
 }
 
 /// [`finish`] for the task, in the folder this program is in.
 pub fn finish_here() -> ExitCode {
-    own_folder().map_or(ExitCode::from(FAILED), |dir| finish(&dir))
+    let Some(dir) = own_folder() else { return ExitCode::from(FAILED) };
+    let update = matches!(Under::way(), Some(Under::Update | Under::Registering));
+    let to = registry::text(KEY, UPDATING_TO).unwrap_or_default();
+    let done = finish(&dir);
+    // Setup didn't get to say it.
+    if update && Under::way().is_none() && registry::installed_version().as_ref() == Some(&to) {
+        let from = result::last(&dir).map(|last| last.from).unwrap_or_default();
+        let _ = result::note(&dir, &from, &to, Outcome::Worked);
+    }
+    done
 }
 
 /// Goes on with a swap that was cut off in `dir`, if one was.
@@ -242,14 +297,14 @@ pub fn finish(dir: &Path) -> ExitCode {
         tasks::remove(tasks::FINISH);
         return ExitCode::SUCCESS;
     };
-    let version = registry::text(KEY, UPDATING_TO);
-    let result = go_on(dir, under);
-    // Setup didn't get to write it.
-    if result == Ok(Swapped::Done)
-        && under == Under::Update
-        && let Some(version) = version
-    {
-        let _ = registry::set_text(UNINSTALL_KEY, "DisplayVersion", &version);
+    let result = go_on(dir, under, true);
+    if result == Ok(Swapped::Done) && matches!(under, Under::Update | Under::Registering) {
+        // The files are whole either way, and without a registered updater the app takes the
+        // newest one ([`updater`]): that's no reason to hold up every later setup.
+        let admin_only = registry::number(KEY, UPDATING_ADMIN_ONLY)
+            .map_or_else(|| tasks::exists(tasks::UPDATE), |admin_only| admin_only == 1);
+        let _ = register_updater(dir, admin_only);
+        all_done();
     }
     code(result)
 }
@@ -271,6 +326,13 @@ fn updaters(dir: &Path) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
+/// The updater that belongs to the installation in `dir`: the one setup registered, or the newest
+/// that's there when an update was cut off before that.
+pub fn updater(dir: &Path) -> Option<PathBuf> {
+    let registered = registry::text(KEY, UPDATER).map(PathBuf::from).filter(|updater| updater.is_file());
+    registered.or_else(|| updaters(dir).pop())
+}
+
 /// Setup's last step. In a folder only administrators can change there's a task for updates, and a
 /// place where each account can turn them off (`update_off`); elsewhere they ask for an
 /// administrator.
@@ -278,6 +340,17 @@ fn updaters(dir: &Path) -> Vec<PathBuf> {
 /// While the version before is kept, the updater that knows it stays in use: the new one takes
 /// over once the new version ran properly ([`take_over`]).
 pub fn register(dir: &Path, admin_only: bool) -> ExitCode {
+    #[cfg(feature = "test-feed")]
+    crate::test_feed::maybe_hold();
+    let done = register_updater(dir, admin_only);
+    // Otherwise the task that finishes updates tries it once more.
+    if done && Under::way() == Some(Under::Registering) {
+        all_done();
+    }
+    if done { ExitCode::SUCCESS } else { ExitCode::from(FAILED) }
+}
+
+fn register_updater(dir: &Path, admin_only: bool) -> bool {
     let watching = previous::read().is_some();
     let in_use = registry::text(KEY, UPDATER).map(PathBuf::from).filter(|updater| updater.is_file());
     let keeps = admin_only
@@ -294,7 +367,7 @@ pub fn register(dir: &Path, admin_only: bool) -> ExitCode {
     {
         tasks::register(tasks::WATCH, Path::new(&updater), crate::watch::WATCH_ARG);
     }
-    if done { ExitCode::SUCCESS } else { ExitCode::from(FAILED) }
+    done
 }
 
 /// The newest updater in `dir` is the one in use from now on.

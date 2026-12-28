@@ -49,6 +49,24 @@ fn service_update(version: &str) -> Update {
     }
 }
 
+#[test]
+fn a_question_nobody_waits_for_any_more_isnt_answered() {
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let (file, now) = (dir.path().join("update-ask"), SystemTime::now());
+    let ask = Ask::GoBack("0.1.9".into(), previous::Why::Asked);
+    for (after, answered) in [(1, true), (59, true), (62, false), (3 * 86_400, false)] {
+        std::fs::write(&file, ask.to_string()).unwrap();
+        let taken = take_ask_in(&file, now + Duration::from_secs(after));
+        assert_eq!(taken, answered.then(|| ask.clone()), "{after} s later");
+        assert!(!file.exists(), "asked once");
+    }
+    // A clock that was set back.
+    std::fs::write(&file, ask.to_string()).unwrap();
+    assert_eq!(take_ask_in(&file, now - Duration::from_secs(3600)), None);
+    assert_eq!(take_ask_in(&file, now), None);
+}
+
 const SETUP: &[&str] = &["-x64-setup.exe"];
 
 /// SHA-256 of `hello`.

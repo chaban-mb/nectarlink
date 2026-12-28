@@ -84,6 +84,7 @@ pub fn install(progress: impl FnMut(u64, u64)) -> Result<(), String> {
                 tracing::warn!(error = e, "the update task didn't start; asking for permission instead")
             }
             Err(NotInstalled::Update(outcome)) => return Err(stopped_text(result::stopped(outcome))),
+            Err(NotInstalled::NotNow) => return Err(stopped_text(None)),
         }
     }
     if !eligible(started, *revision(), channel(), &update) {
@@ -100,6 +101,9 @@ pub(super) enum NotInstalled {
     /// The task works, but the update didn't get as far as replacing this app.
     #[cfg_attr(not(windows), allow(dead_code))]
     Update(Outcome),
+    /// Somebody uses the PC again.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    NotNow,
 }
 
 /// Whether "Update" goes through the task: not after it `failed`, whatever

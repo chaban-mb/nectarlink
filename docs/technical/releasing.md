@@ -278,8 +278,9 @@ Signing. Either plugs in after `package.ps1` builds the installer, before
   running version itself; the first update after a manual install asks once.
 
 **Going back.** `.github/scripts/oldest-ok.txt` is the oldest version a PC may go back
-to; it goes into every feed as `oldest_ok`. Raise it to the fixed version when a release closes a security
-hole. A PC never takes a lower one again. What setup changes besides the files (folder rights, tasks, the
+to; it goes into every feed as `oldest_ok`, and into setup, for a PC updated by hand. Raise it to the fixed
+version when a release closes a security hole, to the first nightly that has the fix if there is one: a release
+counts as newer than its own nightlies. A number above the feed's own version is ignored. A PC never takes a lower one again. What setup changes besides the files (folder rights, tasks, the
 registry) isn't undone when a PC goes back, so it has to stay readable by the version before.
 
 **The updater itself** goes into use last: setup puts a new one beside the old one, and the task points to it

@@ -40,6 +40,15 @@ fn key(folder: &Path) -> Result<SigningKey, String> {
     SigningKey::parse(&line).map_err(|e| e.to_string())
 }
 
+/// Called before setup's last step: waits there while the test's `hold-register` exists, so setup
+/// can be ended with the files in place and the rest not done.
+pub fn maybe_hold() {
+    let file = folder().join("hold-register");
+    while file.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
 /// Called before each rename: ends the program there, with nothing cleaned up, when the test's
 /// `stop-after` has counted down to it.
 pub fn maybe_stop() {

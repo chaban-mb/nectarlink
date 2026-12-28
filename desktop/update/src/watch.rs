@@ -24,6 +24,14 @@ pub const STAYS: Duration = Duration::from_secs(if cfg!(feature = "test-feed") {
 /// How long it may take to get there. On a slow disk the first start takes long.
 pub const READY_WITHIN: Duration = Duration::from_secs(if cfg!(feature = "test-feed") { 10 } else { 180 });
 pub const MOST_STARTS: u32 = 3;
+/// More than this between two looks: the PC slept, and so did the app.
+const LONGEST_LOOK: Duration = Duration::from_secs(5);
+
+/// How much of the time between two looks the app had.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn awake(between: Duration) -> Duration {
+    between.min(LONGEST_LOOK)
+}
 
 /// What became of one start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +90,7 @@ pub struct Judge {
 }
 
 impl Judge {
-    /// `at`: since it was opened. `ready`: the app said so. `ended`: its exit code, once it ended.
+    /// `at`: since it was opened, without the time the PC slept. `ready`: the app said so. `ended`: its exit code, once it ended.
     /// `signing_out`: Windows ends the session. `None` while it's too early to say.
     pub fn look(
         &mut self,
@@ -99,6 +107,9 @@ impl Judge {
             Some(_) if signing_out => return Some(Start::Ended),
             // DBG_TERMINATE_PROCESS and STATUS_CONTROL_C_EXIT: Windows ended it with the session.
             Some(0x4001_0004 | 0xC000_013A) => return Some(Start::Ended),
+            // What Task Manager gives a program it ends. Once the app is up it never ends with that
+            // itself; before that it does, when it can't start.
+            Some(1) if self.ready_at.is_some() => return Some(Start::Ended),
             Some(_) => return Some(Start::Failed),
             None => {}
         }
@@ -228,13 +239,14 @@ mod windows_side {
     }
 
     fn watch_one(data: &Path, version: &str, app: &Process) -> Start {
-        let (since, mut judge) = (Instant::now(), Judge::default());
+        let (mut at, mut looked, mut judge) = (Duration::ZERO, Instant::now(), Judge::default());
         loop {
             let ready =
                 shared::read_small_file(&data.join(RAN_WELL_FILE)).is_some_and(|v| v.trim() == version);
             let ended = app.exit_code(Duration::from_millis(500));
-            if let Some(start) = judge.look(since.elapsed(), ready, ended, crate::win::process::signing_out())
-            {
+            at += awake(looked.elapsed());
+            looked = Instant::now();
+            if let Some(start) = judge.look(at, ready, ended, crate::win::process::signing_out()) {
                 if start == Start::Failed && ended.is_none() {
                     app.end();
                 }
@@ -262,7 +274,7 @@ mod windows_side {
             return false;
         }
         let asked = previous::unix_now();
-        if !ask_to_go_back(&previous.version, Why::ItFailed) {
+        if !ask_to_go_back(dir, &previous.version, Why::ItFailed) {
             return false;
         }
         let since = Instant::now();
@@ -272,17 +284,22 @@ mod windows_side {
                 None => std::thread::sleep(Duration::from_secs(1)),
             }
         }
+        shared::withdraw_ask();
         false
     }
 
     /// Asks for the way back to `version`: the task, or an administrator where there's none.
-    pub fn ask_to_go_back(version: &str, why: Why) -> bool {
+    pub fn ask_to_go_back(dir: &Path, version: &str, why: Why) -> bool {
+        let ask = Ask::GoBack(version.to_owned(), why);
         if tasks::exists(tasks::UPDATE) {
-            return shared::ask(&Ask::GoBack(version.to_owned(), why)).is_ok() && tasks::start(tasks::UPDATE);
+            let started = shared::ask(&ask).is_ok() && tasks::start(tasks::UPDATE);
+            if !started {
+                shared::withdraw_ask();
+            }
+            return started;
         }
-        let Some(updater) = registry::text(registry::KEY, installed::UPDATER) else { return false };
-        let arguments = format!("{} {}", crate::service::ELEVATED_ARG, Ask::GoBack(version.to_owned(), why));
-        elevated::start(Path::new(&updater), &arguments).is_ok()
+        let Some(updater) = installed::updater(dir) else { return false };
+        elevated::start(&updater, &format!("{} {ask}", crate::service::ELEVATED_ARG)).is_ok()
     }
 }
 
@@ -308,8 +325,23 @@ mod tests {
         let mut judge = Judge::default();
         judge.look(S(20), true, None, false);
         assert_eq!(judge.look(S(60), true, Some(3), false), Some(Start::Failed), "soon after it was ready");
+        assert_eq!(judge.look(S(60), true, Some(0xC000_0005), false), Some(Start::Failed));
         assert_eq!(Judge::default().look(S(179), false, None, false), None);
         assert_eq!(Judge::default().look(S(180), false, None, false), Some(Start::Failed));
+    }
+
+    #[test]
+    fn ending_it_in_task_manager_is_the_users_own_choice() {
+        let mut judge = Judge::default();
+        judge.look(S(20), true, None, false);
+        assert_eq!(judge.look(S(60), true, Some(1), false), Some(Start::Ended));
+    }
+
+    #[test]
+    fn a_pc_that_slept_meanwhile_takes_nothing_off_the_apps_time() {
+        let at = |looks: &[u64]| looks.iter().map(|secs| awake(S(*secs))).sum::<Duration>();
+        assert_eq!(Judge::default().look(at(&[1, 1, 8 * 3600, 1]), false, None, false), None);
+        assert_eq!(at(&[1; 180]), S(180));
     }
 
     #[test]

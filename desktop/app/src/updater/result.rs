@@ -74,11 +74,23 @@ pub(super) fn count(outcome: Outcome) {
     health::count(Feature::AppUpdate, code(outcome));
 }
 
-/// The last update for Settings: the version, when, and why it didn't install (empty when it
-/// did), as JSON. Empty when there was none, or there's no version to name.
+/// The last update for Settings: the version, when, why it didn't install (empty when it
+/// did), and whether setup by hand may still do it, as JSON. Empty when there was none, or there's
+/// no version to name.
 pub fn last_update_json() -> String {
-    let Some(last) = last().filter(|last| !last.to.is_empty()) else { return String::new() };
-    serde_json::json!({ "version": last.to, "at": last.at, "why": reason(last.outcome) }).to_string()
+    last().filter(|last| !last.to.is_empty()).map_or_else(String::new, |last| for_settings(&last))
+}
+
+fn for_settings(last: &Last) -> String {
+    let (version, at, why) = (&last.to, last.at, reason(last.outcome));
+    serde_json::json!({ "version": version, "at": at, "why": why, "byHand": by_hand(last.outcome) })
+        .to_string()
+}
+
+/// Whether trying again would end the same way, while setup, which has no trial, may work: a trial
+/// can also fail for want of time or room.
+fn by_hand(outcome: Outcome) -> bool {
+    matches!(outcome, Outcome::Trial | Outcome::NoAnswer)
 }
 
 #[cfg(test)]
@@ -94,5 +106,19 @@ mod tests {
         }
         assert!(reason(Outcome::Worked).is_empty());
         assert_eq!(code(Outcome::Worked), Code::Ok);
+    }
+
+    #[test]
+    fn after_a_failed_trial_settings_offers_setup_by_hand() {
+        let last = |outcome| Last { from: "0.1.9".into(), to: "0.2.0".into(), outcome, at: 7 };
+        for (outcome, by_hand) in [(Outcome::Trial, true), (Outcome::Worked, false), (Outcome::InUse, false)]
+        {
+            let shown: serde_json::Value = serde_json::from_str(&for_settings(&last(outcome))).unwrap();
+            assert_eq!(
+                (&shown["version"], &shown["byHand"]),
+                (&"0.2.0".into(), &by_hand.into()),
+                "{outcome:?}"
+            );
+        }
     }
 }

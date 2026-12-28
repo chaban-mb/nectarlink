@@ -51,8 +51,9 @@ pub mod qobject {
         #[qproperty(QString, update_status)]
         /// When the update feed last answered, Unix seconds (0: not yet).
         #[qproperty(f64, update_checked_at)]
-        /// How the last update went, as JSON: `{ version, at, why }`, `why`
-        /// empty when it worked ("" when there was none).
+        /// How the last update went, as JSON: `{ version, at, why, byHand }`,
+        /// `why` empty when it worked, `byHand` when setup may still do it
+        /// ("" when there was none).
         #[qproperty(QString, last_update)]
         /// The version before, while it's kept ("" when none is).
         #[qproperty(QString, go_back_to)]

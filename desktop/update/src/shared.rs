@@ -187,13 +187,30 @@ pub fn ask(what: &Ask) -> std::io::Result<()> {
     std::fs::write(ask_file(), what.to_string())
 }
 
+/// Whoever asked gave up: nothing does it later.
+#[cfg(windows)]
+pub fn withdraw_ask() {
+    let _ = std::fs::remove_file(ask_file());
+}
+
 /// What was asked, once.
 #[cfg(windows)]
 pub fn take_ask() -> Option<Ask> {
-    let file = ask_file();
-    let asked = read_small_file(&file).and_then(|text| Ask::parse(&text));
+    take_ask_in(&ask_file(), std::time::SystemTime::now())
+}
+
+/// How long the task may take to start. Asked while it ran for something else, it isn't started
+/// again, and by the next time it runs nobody expects this any more.
+#[cfg(any(windows, test))]
+const ASK_COUNTS_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[cfg(any(windows, test))]
+pub(crate) fn take_ask_in(file: &Path, now: std::time::SystemTime) -> Option<Ask> {
+    let written = std::fs::symlink_metadata(file).and_then(|meta| meta.modified()).ok()?;
+    let asked = read_small_file(file).and_then(|text| Ask::parse(&text));
     let _ = std::fs::remove_file(file);
-    asked
+    let ago = now.duration_since(written).unwrap_or_else(|ahead| ahead.duration());
+    asked.filter(|_| ago <= ASK_COUNTS_FOR)
 }
 
 /// A short regular file's text: never through a link, and never more than a

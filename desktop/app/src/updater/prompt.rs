@@ -20,14 +20,26 @@ const INSTALLER_CLOSES_WITHIN: Duration = Duration::from_secs(3 * 60);
 /// here opens the new version: the installer may run in the administrator's
 /// account, and doesn't know this one.
 #[cfg(windows)]
-pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<(), String> {
+pub(super) fn install_with_prompt(update: &Update, _staged: &Path) -> Result<(), String> {
     use crate::platform::elevated;
     let failed = |e: String| {
         tracing::warn!(error = e, "update failed");
         result::count(Outcome::NotStarted);
         tr!("Updater", "The update couldn't be started. Try again.")
     };
-    let exe = updater_exe().map_err(failed)?;
+    let exe = match updater_exe() {
+        Ok(exe) => exe,
+        // A virus scanner may have removed it. Setup brings it back.
+        Err(e) => {
+            tracing::warn!(error = e, "nothing can install the update; opening the download page");
+            result::count(Outcome::NotStarted);
+            let _ = crate::platform::shell::open_url(&update.notes_url);
+            return Err(tr!(
+                "Updater",
+                "NectarLink's updater is missing. Install the new version from the download page."
+            ));
+        }
+    };
     let before = result::last();
     let arguments = format!("{} {}", nectarlink_update::service::ELEVATED_ARG, channel().as_str());
     let process = match elevated::start(&exe, &arguments) {
@@ -47,7 +59,14 @@ pub(super) fn install_with_prompt(_update: &Update, _staged: &Path) -> Result<()
             return Err(stopped_text(result::stopped(outcome)));
         }
     };
-    let opener = hand_over(ready.as_deref(), true).map_err(failed)?;
+    let opener = match hand_over(ready.as_deref(), true) {
+        Ok(opener) => opener,
+        Err(NotInstalled::Update(outcome)) => {
+            result::count(outcome);
+            return Err(stopped_text(result::stopped(outcome)));
+        }
+        Err(e) => return Err(failed(format!("{e:?}"))),
+    };
     // Setup closes this copy, which ends this wait too.
     std::thread::spawn(move || {
         process.wait(INSTALLER_CLOSES_WITHIN);

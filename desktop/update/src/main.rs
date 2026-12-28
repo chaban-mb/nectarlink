@@ -19,9 +19,17 @@ fn main() -> std::process::ExitCode {
         [service::ELEVATED_ARG, channel] => service::run_elevated(channel),
         [installed::FINISH_ARG] => installed::finish_here(),
         [installed::FINISH_ARG, "--dir", dir] => installed::finish(dir.as_ref()),
-        [installed::SWAP_ARG, "--dir", dir, "--to", version, "--admin-only", admin_only] => {
-            installed::swap(dir.as_ref(), version, *admin_only == "1")
-        }
+        [
+            installed::SWAP_ARG,
+            "--dir",
+            dir,
+            "--to",
+            version,
+            "--oldest-ok",
+            oldest_ok,
+            "--admin-only",
+            admin_only,
+        ] => installed::swap(dir.as_ref(), version, oldest_ok, *admin_only == "1"),
         [installed::REGISTER_ARG, "--dir", dir, "--admin-only", admin_only] => {
             installed::register(dir.as_ref(), *admin_only == "1")
         }
