@@ -30,8 +30,8 @@ Sheet {
             text: sheet.keeps === "everything"
                   ? qsTr("Your data stays as it is. NectarLink closes and reopens by itself.")
                   : sheet.keeps === "copy"
-                  ? qsTr("It can't use the data of this version, so it goes back to a copy from before the update. Devices paired since, history since then and chats from your phone's apps won't be there. What's waiting to be sent is paused.")
-                  : qsTr("It can't use the data of this version, and there's no copy from before the update.")
+                  ? qsTr("The older version can't read your current data, so it uses a copy from before the update. Devices and history added since then, and chats from your phone's apps, won't be there. Anything waiting to be sent is paused.")
+                  : qsTr("The older version can't read your current data, and there's no copy from before the update.")
         }
         Row {
             anchors.right: parent.right

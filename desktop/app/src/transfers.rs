@@ -215,10 +215,7 @@ pub(crate) fn queue_reason(reason: &str) -> String {
             tr!("Transfers", "Not enough space on the other device")
         }
         "Paused after going back to an older version" => {
-            tr!(
-                "Transfers",
-                "Paused when NectarLink went back a version. Send it again if you still want to."
-            )
+            tr!("Transfers", "Paused when NectarLink went back to an older version")
         }
         "Interrupted by shutdown" => tr!("Transfers", "Interrupted by shutdown"),
         "BLAKE3 integrity check failed" => tr!("Transfers", "The file arrived damaged. Send it again."),

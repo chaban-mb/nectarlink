@@ -39,14 +39,15 @@ fn code(outcome: Outcome) -> Code {
 pub(super) fn reason(outcome: Outcome) -> String {
     match outcome {
         Outcome::Worked => String::new(),
-        Outcome::Check => tr!("Updater", "NectarLink couldn't look for it online."),
         Outcome::Download => tr!("Updater", "It couldn't be downloaded."),
         Outcome::NoSpace => tr!("Updater", "There wasn't enough free space on your drive."),
         Outcome::InUse => tr!("Updater", "Another program was using NectarLink's files."),
-        Outcome::Trial => tr!("Updater", "The new version didn't run on this PC."),
-        Outcome::WentBack => tr!("Updater", "It didn't start on this PC, so the version before is back."),
-        Outcome::TakenBack => tr!("Updater", "You went back to the version before."),
-        Outcome::Installing
+        Outcome::Trial => tr!("Updater", "It didn't run on this PC."),
+        Outcome::WentBack => tr!("Updater", "It didn't start on this PC, so the older version is back."),
+        Outcome::TakenBack => tr!("Updater", "You went back to the older version."),
+        // Without a version to name, Settings doesn't show it.
+        Outcome::Check
+        | Outcome::Installing
         | Outcome::Unpacking
         | Outcome::Unpacked
         | Outcome::NoAnswer

@@ -197,7 +197,7 @@ fn show_install(progress: f64, status: String) {
 #[cfg(windows)]
 pub(crate) fn trying() {
     if installing().is_some() {
-        show_install(-1.0, tr!("App", "Checking that the new version runs on this PC…"));
+        show_install(-1.0, tr!("App", "Trying the new version…"));
     }
 }
 

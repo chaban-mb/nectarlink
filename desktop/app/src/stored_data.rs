@@ -41,10 +41,10 @@ pub fn tell_about_database(node: Node) {
         if from == RestoredStorage::BeforeUpdate {
             show(
                 "database",
-                tr!("StoredData", "NectarLink is back to how it was before the update"),
+                tr!("StoredData", "NectarLink uses its copy from before the update"),
                 tr!(
                     "StoredData",
-                    "What changed since isn't here, nor are chats from your phone's apps. What was waiting to be sent is paused."
+                    "What changed since then is missing, and so are chats from your phone's apps. Anything waiting to be sent is paused."
                 ),
             );
             return;

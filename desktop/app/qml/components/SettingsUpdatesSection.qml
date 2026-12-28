@@ -75,9 +75,7 @@ SettingsSection {
                     if (!lastUpdate)
                         return ""
                     const when = new Date(lastUpdate.at * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
-                    return lastUpdate.why.length > 0
-                        ? qsTranslate("SettingsPage", "%1 didn't install on %2. %3").arg(lastUpdate.version).arg(when).arg(lastUpdate.why)
-                        : qsTranslate("SettingsPage", "%1, installed on %2").arg(lastUpdate.version).arg(when)
+                    return [lastUpdate.version, when, lastUpdate.why].filter((part) => part.length > 0).join(" · ")
                 }
             }
             Divider { width: parent.width; visible: goBackRow.visible }

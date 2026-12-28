@@ -240,10 +240,9 @@ pub(super) fn stopped_text(why: Option<Stopped>) -> String {
             "Updater",
             "Another program was using NectarLink's files. Restart your PC, then try again from Settings."
         ),
-        Some(Stopped::Trial) => tr!(
-            "Updater",
-            "The new version doesn't run on this PC, so nothing was changed. The next one is tried again by itself."
-        ),
+        Some(Stopped::Trial) => {
+            tr!("Updater", "The new version doesn't run on this PC, so you keep the one you have.")
+        }
         None => tr!("Updater", "NectarLink is still on the version you had. Try again from Settings."),
     }
 }

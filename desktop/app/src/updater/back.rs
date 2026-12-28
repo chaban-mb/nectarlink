@@ -61,7 +61,7 @@ fn tell_if_stuck(data_dir: &Path) {
         after_start(
             false,
             tr!("Updater", "NectarLink %1 had trouble starting", state.version),
-            tr!("Updater", "The version before can't use this PC's data any more, so this one stays."),
+            tr!("Updater", "The older version can't read your current data, so this one stays."),
         );
     }
 }
@@ -204,12 +204,12 @@ pub(super) fn tell_if_back(data_dir: &Path, shown: bool) -> bool {
     let (title, body) = if last.outcome == Outcome::WentBack {
         (
             tr!("Updater", "NectarLink %1 is back", last.from),
-            tr!("Updater", "%1 didn't start on this PC. The next version is tried again by itself.", last.to),
+            tr!("Updater", "%1 didn't start on this PC. NectarLink waits for the next version.", last.to),
         )
     } else {
         (
             tr!("Updater", "NectarLink %1 is back", last.from),
-            tr!("Updater", "%1 isn't offered again, only the next version.", last.to),
+            tr!("Updater", "It waits for the next version after %1.", last.to),
         )
     };
     after_start(shown, title, body);
