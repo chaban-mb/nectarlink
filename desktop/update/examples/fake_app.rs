@@ -24,11 +24,10 @@ mod fake {
     };
 
     use nectarlink_update::{
-        installed::UPDATER,
+        installed,
         open::{OPEN_ARG, UPDATED_ARG},
         result::{self, Outcome},
         shared, swap, tasks, test_feed, watch,
-        win::registry,
     };
 
     fn dir() -> PathBuf {
@@ -121,9 +120,17 @@ mod fake {
         let runs = passes_its_trial(&dir.join(swap::NEW).join(swap::APP_EXE));
         println!("the trial of {to}: {runs}");
         if runs {
-            let updater = registry::text(registry::KEY, UPDATER).unwrap();
+            let updater = installed::updater(&dir).unwrap();
             let opener = [OPEN_ARG.to_owned(), std::process::id().to_string()];
-            Command::new(updater).args(opener).current_dir(std::env::temp_dir()).spawn().unwrap();
+            // With no pipe of the test's, which would wait for the app it opens to end.
+            Command::new(updater)
+                .args(opener)
+                .current_dir(std::env::temp_dir())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
         }
         std::fs::write(shared::trial_file(), shared::trial_answer(&to, runs)).unwrap();
         println!("the app comes back with {UPDATED_ARG}");

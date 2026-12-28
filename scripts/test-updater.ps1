@@ -10,9 +10,10 @@
 .DESCRIPTION
   -Part picks what to run, so parts can go on machines of their own:
   trial     builds that crash, hang, miss a DLL or can't use the data when they're tried
-  return    builds that only fail once installed: the version before comes back
+  return    builds that only fail once installed: the version before comes back, nightlies too
   refused   asking to go back when that isn't allowed, also from another account
-  cut-off   the updater ended at each step of the swap, and of the way back
+  cut-off   the updater ended at each step of the swap, and of the way back; from a PC with no
+            updater yet; with a file held when it goes on; setup ended after the swap
   held      a file another program has open, and a full drive
 #>
 param(
@@ -40,6 +41,7 @@ $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Necta
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
 if (-not $makensis) { $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe' }
 $old = '0.1.9'
+$oldestOk = (Get-Content (Join-Path $repo '.github\scripts\oldest-ok.txt') -Raw).Trim()
 
 function Check($what, [bool]$ok) {
     if (-not $ok) { throw "FAILED: $what" }
@@ -65,8 +67,8 @@ function StopApps { Get-Process nectarlink-desktop, nectarlink-updater* -ErrorAc
 
 # Setup for a version that behaves as given. Built once.
 $script:made = @{}
-function Setup([string]$version, [string]$trial = 'ok', [string]$run = 'ok', [string]$canUse = '0', [int]$megabytes = 1, [switch]$MissingDll) {
-    $id = "$version-$trial-$run-$canUse-$megabytes-$MissingDll"
+function Setup([string]$version, [string]$trial = 'ok', [string]$run = 'ok', [string]$canUse = '0', [int]$megabytes = 1, [switch]$MissingDll, [string]$oldest = $oldestOk) {
+    $id = "$version-$trial-$run-$canUse-$megabytes-$MissingDll-$oldest"
     if ($script:made[$id]) { return $script:made[$id] }
     $stage = Join-Path $work "stage-$id"
     New-Item -ItemType Directory -Force (Join-Path $stage 'platforms') | Out-Null
@@ -86,9 +88,11 @@ function Setup([string]$version, [string]$trial = 'ok', [string]$run = 'ok', [st
     Set-Content (Join-Path $stage 'platforms\qwindows.dll') "platform of $version"
     # A file only this version has: going back takes it out.
     Set-Content (Join-Path $stage "only-in-$version.dll") $version
-    $out = Join-Path $work "Nectarlink-$version-x64-setup.exe"
+    # Each kind of build in a folder of its own: they have the same name.
+    New-Item -ItemType Directory -Force (Join-Path $work "setup-$id") | Out-Null
+    $out = Join-Path $work "setup-$id\Nectarlink-$version-x64-setup.exe"
     & $makensis /V2 "/DVERSION=$(($version -split '-')[0])" /DBUILD=999 "/DDISPLAY_VERSION=$version" /DARCH=x64 "/DSTAGE=$stage" `
-        "/DUNPACKED_MB=$megabytes" "/DUPDATER=$Updater" /DUPDATER_NAME=nectarlink-updater-test.exe "/DICON=$script:icon" `
+        "/DUNPACKED_MB=$megabytes" "/DUPDATER=$Updater" /DUPDATER_NAME=nectarlink-updater-test.exe "/DOLDEST_OK=$oldest" "/DICON=$script:icon" `
         "/DOUTFILE=$out" (Join-Path $repo 'desktop\installer\nectarlink.nsi') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makensis failed for $id" }
     $script:made[$id] = $out
@@ -102,19 +106,20 @@ $stream = [IO.File]::Create($script:icon)
 $stream.Dispose()
 
 # Has the feed offer that setup, and leaves it where the app downloads it to.
-function Offer([string]$setup, [string]$oldestOk = $old) {
+function Offer([string]$setup, [string]$oldest = $oldestOk) {
     $name = Split-Path $setup -Leaf
     $version = $name -replace '^Nectarlink-(.+)-x64-setup\.exe$', '$1'
+    $channel = if ($version -like '*-nightly.*') { 'nightly' } else { 'stable' }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $feed = @{
-        schema = 1; channel = 'stable'; version = $version; notes = "https://github.com/thtbee/nectarlink/releases/tag/v$version"
+        schema = 1; channel = $channel; version = $version; notes = "https://github.com/thtbee/nectarlink/releases/tag/v$version"
         files = @(@{ name = $name; url = "https://github.com/thtbee/nectarlink/releases/download/v$version/$name"
                 sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); size = (Get-Item $setup).Length })
-        oldest_ok = $oldestOk; seq = $now; signed_at = $now
+        oldest_ok = $oldest; seq = $now; signed_at = $now
     } | ConvertTo-Json -Depth 5
     $plain = Join-Path $work 'feed.json'
     [IO.File]::WriteAllText($plain, $feed)
-    & $FakeApp --sign stable $plain
+    & $FakeApp --sign $channel $plain
     if ($LASTEXITCODE -ne 0) { throw "can't sign the feed" }
     Copy-Item $setup (Join-Path $shared 'updates')
 }
@@ -131,7 +136,7 @@ function Fresh([string]$canUse = '0') {
     Set-Content (Join-Path $data 'data.txt') 'mine'
     $run = Start-Process (Setup $old -canUse $canUse) -ArgumentList '/S' -Wait -PassThru
     Check "$old is installed" ($run.ExitCode -eq 0 -and (Installed) -eq $old)
-    Set-Content (Join-Path $shared 'update-channel') 'stable'
+    Set-Content (Join-Path $shared 'update-channel') $(if ($old -like '*-nightly.*') { 'nightly' } else { 'stable' })
     Start-Process $exe
     WaitFor 'it runs' 20 { (Running).Count -eq 1 }
 }
@@ -156,6 +161,11 @@ function CheckWhole([string]$version) {
         $only.Count -eq 1 -and $only[0] -eq "only-in-$version.dll")
     $left = @('new', 'new.version', 'undone', 'update.busy' | Where-Object { Test-Path (Join-Path $dir $_) })
     Check "nothing is left over ($($left -join ', '))" ($left.Count -eq 0 -and -not (HasTask 'Nectarlink Finish Update') -and $null -eq (Value 'Updating'))
+}
+# What makes the next update possible, and the way back.
+function CheckRegistered {
+    $updater = Value 'Updater'
+    Check 'its updater is registered' ($updater -and (Test-Path $updater) -and (HasTask 'Nectarlink Update'))
 }
 function CheckOldStays([string]$what) {
     Check "${what}: $old is still installed" ((Installed) -eq $old)
@@ -218,6 +228,23 @@ switch ($Part) {
         Check "$old is back because the user wanted it" ((Result).outcome -eq 'taken_back' -and (Installed) -eq $old)
         CheckWhole $old
 
+        Write-Host '== nightlies of one version'
+        $old = '0.1.9-nightly.1'
+        Fresh
+        Offer (Setup '0.1.9-nightly.2' -run 'crash')
+        Update
+        WaitFor "$old comes back by itself" 180 { (Result).outcome -eq 'went_back' }
+        WaitFor 'and is recorded' 30 { (Installed) -eq $old -and $null -eq (Value 'Updating') }
+        WaitFor 'and opened' 60 { (Running).Count -ge 1 }
+        CheckOldStays 'after going back'
+        Offer (Setup '0.1.9-nightly.3')
+        Update
+        WaitFor '0.1.9-nightly.3 runs well' 60 { (Installed) -eq '0.1.9-nightly.3' -and (Value 'RanWell') -eq 1 }
+        AskTask "back $old"
+        Check "$old is back because the user wanted it" ((Result).outcome -eq 'taken_back' -and (Installed) -eq $old)
+        CheckWhole $old
+        $old = '0.1.9'
+
         Write-Host "== the version before can't use the data"
         Fresh -canUse '1'
         Offer (Setup '0.1.10' -run 'crash')
@@ -247,6 +274,14 @@ switch ($Part) {
         Refused 'also after the feed forgets it'
         Remove-ItemProperty $key OldestOk
 
+        Write-Host '== asked too long ago'
+        $ask = Join-Path $shared 'update-ask'
+        Set-Content $ask "back $old" -NoNewline
+        (Get-Item $ask).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-5)
+        AskTask ''
+        Refused 'a question nobody waits for any more'
+        Check 'and it is gone' (-not (Test-Path $ask))
+
         Write-Host '== another account may ask, for the same and no more'
         $password = "Nl-$([Guid]::NewGuid())"
         New-LocalUser 'nltest' -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
@@ -269,11 +304,20 @@ switch ($Part) {
         AskTask "back $old"
         Refused 'after 14 days'
         Check 'and the old version is gone' (-not (Test-Path (Join-Path $dir 'previous')) -and $null -eq (Value 'Previous'))
+
+        Write-Host '== a fixed version installed by hand, with no feed to read'
+        Fresh
+        StopApps
+        Start-Process (Setup '0.1.10' -oldest '0.1.10') -ArgumentList '/S' -Wait
+        Check "0.1.10 is installed and $old is kept" ((Installed) -eq '0.1.10' -and (Value 'Previous') -eq $old)
+        Remove-Item (Join-Path $feedDir '*.sig.json') -ErrorAction SilentlyContinue
+        AskTask "back $old"
+        Refused 'the version with the hole'
     }
     'cut-off' {
         # The app is stopped first: what's tested is the updater, ended with nothing cleaned up.
-        function CutOff([string]$what, [scriptblock]$start, [string]$then) {
-            for ($step = 0; $step -lt 40; $step++) {
+        function CutOff([string]$what, [scriptblock]$start, [string]$then, [int[]]$steps = 0..39) {
+            foreach ($step in $steps) {
                 Fresh *> $null
                 & $before
                 Set-Content (Join-Path $feedDir 'stop-after') $step
@@ -288,9 +332,10 @@ switch ($Part) {
                 }
                 Check "$then is recorded" ((Installed) -eq $then)
                 CheckWhole $then
+                CheckRegistered
                 if (-not $stopped) { Write-Host "$what has $step steps"; return }
             }
-            throw 'it never came to the end'
+            if ($steps.Count -eq 40) { throw 'it never came to the end' }
         }
         $new = Setup '0.1.10'
         $before = {}
@@ -301,6 +346,65 @@ switch ($Part) {
             Check '0.1.10 is installed' ((Installed) -eq '0.1.10')
         }
         CutOff 'the way back' { AskTask "back $old" } $old
+
+        Write-Host '== from a PC that has no updater yet, as 0.1.7 and Nightly 9 leave it'
+        $before = {
+            StopApps
+            Remove-ItemProperty $key Updater, UpdaterLevel
+            Unregister-ScheduledTask 'Nectarlink Update' -Confirm:$false
+            Remove-Item -Recurse -Force (Join-Path $dir 'updater'), (Join-Path $dir 'files.txt')
+            # With no list of its files, this one would stay.
+            Remove-Item (Join-Path $dir "only-in-$old.dll")
+            Set-ItemProperty $uninstallKey DisplayVersion '0.1.7'
+        }
+        CutOff 'the first swap' { StopApps; Start-Process $new -ArgumentList '/S' -Wait } '0.1.10' (0, 4, 9)
+        Check '0.1.7 is not kept' ($null -eq (Value 'Previous'))
+
+        Write-Host '== cut off, and then a file is held'
+        Fresh
+        StopApps
+        Set-Content (Join-Path $feedDir 'stop-after') 4
+        Start-Process $new -ArgumentList '/S' -Wait
+        Check 'it is cut off, and no file was in use' ((Value 'Updating') -eq 1 -and (Result).outcome -eq 'other')
+        $held = [IO.File]::Open((Join-Path $dir 'version.txt'), 'Open', 'Read', 'Read')
+        try {
+            Start-ScheduledTask -TaskName 'Nectarlink Finish Update'
+            Start-Sleep 2
+            WaitFor 'the task gives up for now' 90 { (Get-ScheduledTask -TaskName 'Nectarlink Finish Update').State -ne 'Running' }
+        } finally { $held.Dispose() }
+        Check 'it is still to be finished' ((Value 'Updating') -eq 1 -and (HasTask 'Nectarlink Finish Update') -and
+            (Test-Path (Join-Path $dir 'new\nectarlink-desktop.exe')) -and (Installed) -eq $old)
+        Start-ScheduledTask -TaskName 'Nectarlink Finish Update'
+        WaitFor 'it is finished' 60 { $null -eq (Value 'Updating') -and -not (HasTask 'Nectarlink Finish Update') }
+        Check '0.1.10 is recorded' ((Installed) -eq '0.1.10' -and (Result).outcome -eq 'worked')
+        CheckWhole '0.1.10'
+        CheckRegistered
+
+        Write-Host '== setup ends after the swap, before its own last steps'
+        Fresh
+        StopApps
+        $hold = Join-Path $feedDir 'hold-register'
+        Set-Content $hold ''
+        $run = Start-Process $new -ArgumentList '/S' -PassThru
+        WaitFor 'the files are in place' 60 { (Value 'Updating') -eq 4 }
+        Check "Windows' list names 0.1.10 already" ((Installed) -eq '0.1.10')
+        # Setup, and the copy of the updater it waits for: not the one that just swapped the files.
+        Start-Sleep 2
+        WaitFor 'setup got to its last steps' 60 { Get-Process updater -ErrorAction SilentlyContinue }
+        $run | Stop-Process -Force
+        Get-Process updater -ErrorAction SilentlyContinue | Stop-Process -Force
+        Remove-Item $hold
+        Start-ScheduledTask -TaskName 'Nectarlink Finish Update'
+        WaitFor 'it is finished' 60 { $null -eq (Value 'Updating') -and -not (HasTask 'Nectarlink Finish Update') }
+        CheckWhole '0.1.10'
+        CheckRegistered
+        Check "$old is kept and the new version watched" ((Value 'Previous') -eq $old -and (HasTask 'Nectarlink Watch Update'))
+        # What that task runs at the next sign-in.
+        Start-Process $exe
+        Start-Process (Value 'Updater') -ArgumentList '--watch'
+        WaitFor 'it runs well' 60 { (Value 'RanWell') -eq 1 }
+        Start-Sleep 5
+        Check 'and 0.1.10 stays' ((Installed) -eq '0.1.10' -and (Running).Count -eq 1)
     }
     'held' {
         Write-Host '== a file another program has open'
