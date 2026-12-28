@@ -336,6 +336,7 @@ function CutOff {
     Set-Content (Join-Path $dir 'Qt6Core.dll') 'old'
     Set-ItemProperty 'HKLM:\Software\Nectarlink' -Name Updating -Value 1 -Type DWord
     Set-ItemProperty 'HKLM:\Software\Nectarlink' -Name UpdatingTo -Value $newVersion
+    Set-ItemProperty 'HKLM:\Software\Nectarlink' -Name UpdatingAdminOnly -Value 1 -Type DWord
 }
 function CheckWhole($what) {
     $after = @(InstalledFiles | Where-Object { $_ -notlike '*.dll.*.old *' })

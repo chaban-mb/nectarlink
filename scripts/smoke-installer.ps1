@@ -209,8 +209,10 @@ Check "the app is installed in the chosen folder" (Test-Path $customExe)
 Check "nothing went into Program Files" (-not (Test-Path $dir))
 Check "the chosen folder is locked like Program Files" (Test-Locked $custom)
 Check "the folder setup created above it is locked too" (Test-Locked $top)
-Check "an admin-only folder gets the update task" (
-    $null -ne ($task = UpdateTask) -and $task.Definition.Actions.Item(1).Path.Trim('"') -eq $customExe)
+$task = UpdateTask
+Check "an admin-only folder gets the update task" ($null -ne $task)
+$path = $task.Definition.Actions.Item(1).Path.Trim('"')
+Check "it runs the updater in the chosen folder ($path)" ((Test-Path $path) -and (Split-Path $path) -eq (Join-Path $custom 'updater'))
 Check "the chosen folder is remembered" ((Get-ItemProperty $reg).InstallDir -eq $custom -and (Get-ItemProperty $reg).AdminOnlyFolder -eq 1)
 $customEventLog = Get-ItemProperty $eventLogKey -ErrorAction SilentlyContinue
 Check "the unlock event log source points to the chosen folder" (
