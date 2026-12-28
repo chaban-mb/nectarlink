@@ -80,8 +80,11 @@ When introducing a new cross-device capability or extending an existing wire mes
 If a change alters the SQLite schema:
 
 1. Append a migration to `MIGRATIONS` in `core/nectarlink-core/src/store/schema.rs` (using `ALTER TABLE` or `CREATE TABLE IF NOT EXISTS`) so existing user databases upgrade without data loss. Its place in the list is the new schema version (`PRAGMA user_version`); never change one that has shipped.
-2. Add a test in `store/tests/schema.rs` verifying both fresh database creation and migration from the previous version.
-3. List the new version in [`storage-and-retention.md`](storage-and-retention.md).
+2. Can the version before still use the database, because the migration only adds tables, or columns with a default? Then add its number to `ONLY_ADDS`, so going back loses nothing. When in doubt, leave it out: the version before then goes back to its copy.
+3. Add a test in `store/tests/schema.rs` verifying both fresh database creation and migration from the previous version.
+4. List the new version in [`storage-and-retention.md`](storage-and-retention.md).
+
+A state file beside the database whose format changes so that the version before can't read it gets a new name, and the old one stays there for 30 days. Fields that are only added need neither.
 
 ## Pre-Submission Checklist
 
