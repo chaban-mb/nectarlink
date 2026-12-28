@@ -287,6 +287,20 @@ once the new version ran properly. Its file name has a hash of what's in it. Ant
 Control judge an unsigned program by its reputation, so the fewer different updaters there are, the better:
 its version number is its own and nothing from the app's goes into it.
 
+For now it's still rebuilt with every release, and a rebuild isn't the same file: the compiler, a dependency or
+another crate's version number changes a few bytes. To ship the same file until its code changes:
+
+1. A file in the repository, `desktop/update/shipped.json`, names for x64 and ARM64 the updater in use: the
+   release it's attached to, its SHA-256, and a hash of what it was built from (`desktop/update/`,
+   `core/nectarlink-feed-signature/`, their dependencies in `Cargo.lock` and `rust-toolchain.toml`).
+2. `scripts/package.ps1` works that hash out again. The same: it downloads that updater, checks its SHA-256 and
+   packs it. Different: it builds a new one. A download that fails or doesn't match stops the build and never
+   falls back to a rebuilt one.
+3. A release with a new updater attaches it as a file of its own, listed in `SHA256SUMS.txt`, and a commit
+   afterwards updates `shipped.json`. Nightlies in between build theirs, as nobody keeps those for long.
+4. A security fix in a dependency changes the hash, so it's never held back by this. CI builds the updater from
+   source either way, so its tests always run on the code in the repository.
+
 ## Testing an update before publishing
 
 `.github/workflows/updater.yml` (started by hand) runs whole updates on Windows with builds that crash, hang,
