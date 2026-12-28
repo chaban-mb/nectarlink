@@ -11,6 +11,20 @@ line is in [CHANGELOG.md](../CHANGELOG.md).
 `python .github/scripts/whats_new_zh.py --update` adds the lines that are
 missing.
 
+## 0.1.9
+
+### New
+
+- A new version that doesn't run on your PC goes back by itself
+- See how the last update went
+
+### Changed
+
+- An update is tried on your PC before it's installed
+- Updates on Windows are done by a small program of their own
+- Going back to an older version is safe from this one on
+- The daily count also says whether an update of the PC app worked, or which of a few fixed reasons stopped it, and nothing else about it
+
 ## 0.1.8
 
 ### New
