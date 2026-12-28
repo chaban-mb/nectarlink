@@ -38,6 +38,17 @@ pub fn tell_about_database(node: Node) {
     nectarlink_core::threads::spawn("database-trouble", move || {
         std::thread::sleep(AFTER_START);
         let Some(from) = node.take_restored_storage() else { return };
+        if from == RestoredStorage::BeforeUpdate {
+            show(
+                "database",
+                tr!("StoredData", "NectarLink is back to how it was before the update"),
+                tr!(
+                    "StoredData",
+                    "What changed since isn't here, nor are chats from your phone's apps. What was waiting to be sent is paused."
+                ),
+            );
+            return;
+        }
         let body = match from {
             RestoredStorage::Pairings => {
                 tr!("StoredData", "Your devices are still paired, but some history may be gone.")
@@ -48,7 +59,9 @@ pub fn tell_about_database(node: Node) {
                     "NectarLink went back to its copy from the last update. Check your devices in Settings."
                 )
             }
-            RestoredStorage::Nothing => tr!("StoredData", "Please pair your devices again."),
+            RestoredStorage::Nothing | RestoredStorage::BeforeUpdate => {
+                tr!("StoredData", "Please pair your devices again.")
+            }
         };
         show("database", tr!("StoredData", "NectarLink's database was damaged"), body);
     });

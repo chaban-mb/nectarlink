@@ -13,6 +13,9 @@ change things that need a step from you, and its notes say so.
 
 ### Changed
 
+- **Going back to an older version is safe from this one on.** The older version uses the data as it is when it
+  can. When it can't, it goes back by itself to its copy from before the update, keeps the newer data for 30
+  days, and pauses what was waiting to be sent, so nothing goes out twice.
 - The daily count also says whether an update of the PC app worked, or which of a few fixed reasons stopped
   it, and nothing else about it.
 
