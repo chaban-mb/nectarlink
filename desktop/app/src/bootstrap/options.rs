@@ -64,6 +64,8 @@ pub(crate) struct Options {
     /// [`UI_CHECK_SECONDS`], and fail if QML reported a warning or an error.
     /// Qt's messages go to stderr. For CI (`scripts/ui-check.ps1`).
     pub(crate) ui_check: bool,
+    /// `--can-use-data`: whether this version can use the data that's there, see [`can_use`].
+    pub(crate) can_use_data: bool,
     /// `--trial` (needs `--data-dir`): show that this version runs on this PC, see `trial`.
     pub(crate) trial: bool,
     /// `--version` / `-V`: print the version and exit.
@@ -158,6 +160,10 @@ pub(crate) fn parse_options_from<I: IntoIterator<Item = std::ffi::OsString>>(ite
             Some("--ui-check") => {
                 in_share = false;
                 options.ui_check = true;
+            }
+            Some(CAN_USE_DATA_ARG) => {
+                in_share = false;
+                options.can_use_data = true;
             }
             Some(trial::ARG) => {
                 in_share = false;
@@ -337,6 +343,20 @@ pub(crate) fn parse_options_from<I: IntoIterator<Item = std::ffi::OsString>>(ite
         }
     }
     options
+}
+
+/// What an updater that wants to go back to this version runs first, from the folder the version
+/// before is kept in. A newer version asks: never change the name or the exit codes.
+pub(crate) const CAN_USE_DATA_ARG: &str = "--can-use-data";
+
+/// Whether this version can use the data in `data_dir`, as an exit code: 0 as it is, 10 with its
+/// copy from before the update, and 1 not at all. Changes nothing.
+pub(crate) fn can_use(data_dir: &Path) -> ExitCode {
+    match nectarlink_core::data_fit(data_dir) {
+        Ok(nectarlink_core::DataFit::AsItIs) => ExitCode::SUCCESS,
+        Ok(nectarlink_core::DataFit::FromCopy) => ExitCode::from(10),
+        Ok(nectarlink_core::DataFit::No) | Err(_) => ExitCode::FAILURE,
+    }
 }
 
 pub(crate) fn default_data_dir() -> PathBuf {

@@ -475,6 +475,9 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
+    if options.can_use_data {
+        return can_use(&data_dir);
+    }
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
         eprintln!("nectarlink: can't create {}: {e}", data_dir.display());
         return ExitCode::FAILURE;
@@ -1109,6 +1112,12 @@ mod tests {
         assert!(!opts.minimized);
         assert_eq!(opts.data_dir, Some(PathBuf::from(r"C:\Temp\nectarlink-test")));
         assert!(!parse_options_from(["--minimized"].into_iter().map(OsString::from)).ui_check);
+    }
+
+    #[test]
+    fn parse_options_recognizes_the_question_about_the_data() {
+        assert!(parse_options_from([CAN_USE_DATA_ARG].into_iter().map(OsString::from)).can_use_data);
+        assert!(!parse_options_from(["--trial"].into_iter().map(OsString::from)).can_use_data);
     }
 
     #[test]
