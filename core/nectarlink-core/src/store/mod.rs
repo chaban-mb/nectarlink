@@ -45,7 +45,7 @@ pub(crate) use chat::*;
 pub(crate) use chat_notes::*;
 use chat_seal::*;
 use copies::*;
-pub use copies::{DataFit, RestoredStorage};
+pub use copies::{DataFit, RestoredStorage, TRIAL_FOLDER};
 pub(crate) use copies::{copy_database, data_fit};
 pub(crate) use peers::*;
 pub use queue::*;

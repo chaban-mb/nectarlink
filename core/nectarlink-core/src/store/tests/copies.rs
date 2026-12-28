@@ -127,6 +127,8 @@ fn an_upgrade_goes_on_without_room_for_a_copy() {
     from_0_1_7(dir.path());
     // A folder in its place can't be written, as a full disk can't.
     std::fs::create_dir(dir.path().join("nectarlink.db.copying")).unwrap();
+    // One from an earlier upgrade would take more back than the user is told.
+    std::fs::write(dir.path().join("nectarlink.db.v11"), b"older").unwrap();
     let store = Store::open(dir.path()).unwrap();
     assert!(store.is_paired(&PHONE).unwrap());
     assert_eq!(beside_the_database(dir.path()), ["copying"]);
@@ -483,15 +485,32 @@ fn going_back_undoes_no_permission_and_sends_nothing_twice() {
 }
 
 #[test]
-fn when_the_newer_database_cant_be_read_unlocking_is_off() {
+fn when_the_newer_database_cant_be_read_a_device_may_do_nothing() {
     let dir = tempfile::tempdir().unwrap();
     current(dir.path());
+    Store::open(dir.path()).unwrap().set_toggle(&PHONE, "files", true).unwrap();
     // It keeps the switches somewhere else.
     a_newer_version(dir.path(), false, "ALTER TABLE peer_toggles RENAME TO switches;");
     let store = Store::open(dir.path()).unwrap();
     assert!(store.is_paired(&PHONE).unwrap());
-    assert_eq!(store.toggle(&PHONE, "clipboard").unwrap(), Some(false));
-    assert_eq!(store.toggle(&PHONE, "unlock").unwrap(), None);
+    for (toggle, _) in crate::features::DEVICE_TOGGLES {
+        let off = (*toggle != "unlock").then_some(false);
+        assert_eq!(store.toggle(&PHONE, toggle).unwrap(), off, "{toggle}");
+    }
+}
+
+#[test]
+fn a_trials_copy_goes_with_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    current(dir.path());
+    let trial = dir.path().join(TRIAL_FOLDER);
+    std::fs::create_dir(&trial).unwrap();
+    copy_database(dir.path(), &trial).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    store.drop_copies().unwrap();
+    assert!(!trial.exists());
+    assert!(store.is_paired(&PHONE).unwrap());
+    store.drop_copies().unwrap();
 }
 
 #[test]

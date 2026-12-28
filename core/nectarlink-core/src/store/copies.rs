@@ -32,6 +32,9 @@ const NEWER: &str = "nectarlink.db.newer-";
 const RESTORING: &str = "nectarlink.db.restoring";
 /// The same once it's whole, until it's in place.
 const RESTORED: &str = "nectarlink.db.restored";
+/// Where in its data folder the desktop app has a new version try itself on a copy
+/// ([`copy_database`]). It goes right after, and with [`drop_all`] when that was cut off.
+pub const TRIAL_FOLDER: &str = "trial";
 /// How long a copy or a damaged database is kept.
 const KEEP: std::time::Duration = std::time::Duration::from_secs(30 * 86_400);
 /// What stopped the sends that waited in a copy that was put back.
@@ -203,12 +206,15 @@ pub(super) fn keep_before_upgrade(dir: &Path, conn: &Connection) {
     }
     let (partial, copy) = (dir.join(COPYING), dir.join(format!("{COPY}{schema}")));
     let written = write_copy(conn, schema, &partial).and_then(|()| Ok(fs::rename(&partial, &copy)?));
-    if let Err(e) = written {
-        tracing::warn!(error = %e, "can't copy the database before upgrading it; going on without");
-        let _ = remove(&partial);
-        return;
+    match written {
+        Ok(()) => sync_folder_of(&copy),
+        Err(e) => {
+            tracing::warn!(error = %e, "can't copy the database before upgrading it; going on without");
+            let _ = remove(&partial);
+        }
     }
-    sync_folder_of(&copy);
+    // Also without a new one: going back says that what changed since this update is missing, and
+    // with an older copy it would be more than that.
     for (_, older) in copies(dir).into_iter().filter(|(_, path)| *path != copy) {
         let _ = fs::remove_file(older);
     }
@@ -270,7 +276,10 @@ pub(super) fn drop_all(dir: &Path) -> io::Result<()> {
             result = Err(e);
         }
     }
-    result
+    match fs::remove_dir_all(dir.join(TRIAL_FOLDER)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => result,
+    }
 }
 
 /// Puts a new database in the place of the damaged one in `dir`, made from the best there
@@ -414,6 +423,18 @@ fn forget_unlocking(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM peer_toggles WHERE toggle = 'unlock'", []).map(drop)
 }
 
+/// Nobody knows what was taken away from a device since, or whether it's still paired: it may do
+/// nothing until the user allows it again.
+fn allow_nothing(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("UPDATE peer_toggles SET enabled = 0", [])?;
+    let mut off = conn
+        .prepare("INSERT OR IGNORE INTO peer_toggles (peer, toggle, enabled) SELECT id, ?1, 0 FROM peers")?;
+    for (toggle, _) in crate::features::DEVICE_TOGGLES {
+        off.execute([toggle])?;
+    }
+    Ok(())
+}
+
 /// Goes on with a [`restore`] that was cut off. Call it before the database is opened: with
 /// the damaged one moved and the new one not there yet, an empty one would be made.
 pub(super) fn finish_restore(dir: &Path) -> Result<()> {
@@ -471,6 +492,9 @@ fn make_new(dir: &Path, from: RestoredStorage) -> Result<()> {
             .inspect_err(|e| tracing::warn!(error = %e, "can't read what changed since the copy"))
             .is_ok();
     let conn = store.conn.into_inner().unwrap_or_else(|e| e.into_inner());
+    if from == RestoredStorage::BeforeUpdate && !kept {
+        allow_nothing(&conn)?;
+    }
     if !kept {
         // It may have been turned off since.
         forget_unlocking(&conn)?;
